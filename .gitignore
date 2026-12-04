@@ -1,0 +1,18 @@
+# Gradle
+.gradle/
+build/
+local.properties
+
+# Android Studio
+.idea/
+*.iml
+*.jks
+*.keystore
+
+# Signing (never commit a keystore or its passwords)
+*.p12
+keystore.properties
+
+# OS
+.DS_Store
+Thumbs.db

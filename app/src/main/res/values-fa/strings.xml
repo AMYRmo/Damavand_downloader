@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">D_DL</string>
+    <string name="app_tagline">دانلودر — با موتور yt-dlp</string>
+
+    <string name="settings">تنظیمات</string>
+    <string name="back">بازگشت</string>
+    <string name="cancel">لغو</string>
+    <string name="clear">پاک کردن</string>
+    <string name="paste">چسباندن</string>
+    <string name="retry">تلاش دوباره</string>
+    <string name="dismiss">بستن</string>
+    <string name="open">باز کردن</string>
+    <string name="share">اشتراک‌گذاری</string>
+    <string name="delete">حذف</string>
+    <string name="pause">توقف</string>
+    <string name="resume">ادامه</string>
+    <string name="download">دانلود</string>
+
+    <string name="url_hint">لینک ویدیو را اینجا بچسبانید…</string>
+    <string name="fetch_info">دریافت اطلاعات ویدیو</string>
+    <string name="fetching">در حال دریافت اطلاعات ویدیو…</string>
+    <string name="engine_starting">در حال راه‌اندازی موتور دانلود…</string>
+    <string name="engine_failed">موتور دانلود راه‌اندازی نشد. برنامه را دوباره باز کنید.</string>
+    <string name="video_found">ویدیو پیدا شد</string>
+    <string name="quality">کیفیت</string>
+    <string name="quality_best">بهترین</string>
+    <string name="quality_audio">فقط صدا (%1$s)</string>
+    <string name="audio_only">فقط صدا</string>
+    <string name="audio_only_hint">به‌جای ویدیو، فقط صدا را استخراج می‌کند (MP3 / M4A).</string>
+
+    <string name="error_invalid_url">این شبیه لینک نیست. یک آدرس کامل بچسبانید.</string>
+    <string name="error_fetch_failed">خواندن این لینک ممکن نشد. آدرس و اینترنت را بررسی کنید و دوباره تلاش کنید.</string>
+
+    <string name="section_active">در حال دانلود</string>
+    <string name="section_history">تاریخچه</string>
+    <string name="clear_all">پاک کردن همه</string>
+    <string name="history_empty_title">هنوز چیزی دانلود نکرده‌اید</string>
+    <string name="history_empty_hint">لینکی را بالا بچسبانید تا اینجا نمایش داده شود.</string>
+
+    <string name="status_queued">در انتظار…</string>
+    <string name="status_paused">متوقف شده — %1$s</string>
+    <string name="status_done">دانلود شد</string>
+    <string name="status_failed">ناموفق</string>
+    <string name="status_cancelled">لغو شد</string>
+
+    <string name="clear_history_title">تاریخچه پاک شود؟</string>
+    <string name="clear_history_body">با این کار ورودی‌های تاریخچه و فایل‌های دانلودشده هم حذف می‌شوند.</string>
+    <string name="clear_history">پاک کردن تاریخچه</string>
+
+    <string name="settings_downloads">دانلودها</string>
+    <string name="settings_engine">موتور</string>
+    <string name="settings_data">داده‌ها</string>
+    <string name="settings_about">درباره</string>
+    <string name="download_folder">پوشه دانلود</string>
+    <string name="download_folder_value">Download/D_DL در حافظه گوشی</string>
+    <string name="default_quality">کیفیت پیش‌فرض</string>
+    <string name="ytdlp_version">نسخه yt-dlp</string>
+    <string name="unknown">نامشخص</string>
+    <string name="update_ytdlp">به‌روزرسانی yt-dlp</string>
+    <string name="update_done">yt-dlp به‌روز شد.</string>
+    <string name="update_up_to_date">yt-dlp از قبل به‌روز است.</string>
+    <string name="update_failed">به‌روزرسانی ناموفق بود. اینترنت را بررسی کنید و دوباره تلاش کنید.</string>
+    <string name="about_engine">موتور</string>
+    <string name="about_engine_value">yt-dlp (youtubedl-android) با ffmpeg — پشتیبانی از یوتیوب، اینستاگرام، تیک‌تاک، ایکس، فیسبوک، ساندکلاود، توییچ، ردیت، ویمئو و همه سایت‌های دیگر yt-dlp.</string>
+    <string name="about_note">D_DL فقط چیزی را دانلود می‌کند که خودتان بخواهید و آن را در پوشه Download ذخیره می‌کند. به حقوق سازندگان محتوایی که دانلود می‌کنید احترام بگذارید.</string>
+
+    <string name="notif_channel_name">دانلودها</string>
+    <string name="notif_channel_desc">هنگام دانلود فایل‌ها، پیشرفت را نشان می‌دهد.</string>
+    <string name="notif_downloading_count">در حال دانلود %1$d فایل</string>
+</resources>
