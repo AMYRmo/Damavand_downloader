@@ -19,6 +19,8 @@ import com.amyrmo.ddl.model.FormatChoice
 import com.amyrmo.ddl.model.PlaylistEntry
 import com.amyrmo.ddl.service.DownloadService
 import com.amyrmo.ddl.util.extractUrl
+import com.amyrmo.ddl.util.isMagnet
+import com.amyrmo.ddl.util.isTorrentUrl
 import com.amyrmo.ddl.util.looksLikeUrl
 import com.amyrmo.ddl.util.normalizeUrl
 import kotlinx.coroutines.Dispatchers
@@ -40,7 +42,8 @@ import kotlinx.coroutines.withContext
 /** What the URL card is doing right now. */
 sealed interface FetchState {
     data object Idle : FetchState
-    data object Loading : FetchState
+    /** [torrent]: asking peers for a magnet's metadata (can take a while). */
+    data class Loading(val torrent: Boolean = false) : FetchState
     data class Loaded(val result: FetchResult) : FetchState
     data class Error(val message: String) : FetchState
 }
@@ -53,7 +56,9 @@ data class HomeUiState(
     /** Selected playlist entry urls. */
     val selectedEntries: Set<String> = emptySet(),
     /** A link found on the clipboard, offered once. */
-    val clipboardLink: String? = null
+    val clipboardLink: String? = null,
+    /** Selected file indices of a torrent (1.3.0). */
+    val selectedFiles: Set<Int> = emptySet()
 )
 
 data class SearchUiState(
@@ -74,6 +79,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
     private val app = application as DdlApplication
     private val engine: YtDlpEngine = app.engine
     private val manager = app.downloadManager
+    private val torrents = app.torrentManager
     private val historyDao = app.database.historyDao()
     val settings: SettingsStore = app.settingsStore
 
@@ -123,6 +129,9 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
     private var fetchJob: Job? = null
     private var searchJob: Job? = null
     private var lastOfferedClip: String? = null
+
+    /** Re-runs the last torrent lookup (a picked file has no link to retry). */
+    private var retryTorrent: (() -> Unit)? = null
 
     init {
         viewModelScope.launch {
@@ -197,10 +206,25 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         fetchInfo()
     }
 
+    /** The Retry button under a fetch error. */
+    fun retryFetch() {
+        retryTorrent?.let { it(); return }
+        fetchInfo()
+    }
+
     fun fetchInfo() {
+        retryTorrent = null
         val raw = _uiState.value.urlText.trim()
         if (raw.isEmpty()) return
         val candidate = extractUrl(raw) ?: raw
+        if (isMagnet(candidate)) {
+            fetchTorrent(candidate, magnet = true) { torrents.fetchMagnet(candidate) }
+            return
+        }
+        if (isTorrentUrl(candidate)) {
+            fetchTorrent(candidate, magnet = false) { torrents.fetchTorrentUrl(candidate) }
+            return
+        }
         if (!looksLikeUrl(candidate)) {
             // Not a link: treat it as a YouTube search, like Snaptube's box.
             searchFor(raw)
@@ -208,7 +232,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         }
         val url = normalizeUrl(candidate)
         fetchJob?.cancel()
-        _uiState.update { it.copy(urlText = url, fetchState = FetchState.Loading, clipboardLink = null) }
+        _uiState.update { it.copy(urlText = url, fetchState = FetchState.Loading(), clipboardLink = null) }
         fetchJob = viewModelScope.launch {
             try {
                 // v1.0.0 failed with "not initialised" when a link was shared
@@ -246,7 +270,63 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
 
     fun clearFetchedInfo() {
         fetchJob?.cancel()
-        _uiState.update { it.copy(fetchState = FetchState.Idle, urlText = "", selectedEntries = emptySet()) }
+        retryTorrent = null
+        _uiState.update { it.copy(fetchState = FetchState.Idle, urlText = "", selectedEntries = emptySet(), selectedFiles = emptySet()) }
+    }
+
+    // ---- torrents (1.3.0) ------------------------------------------------
+
+    /** A .torrent from the file picker, "Open with" or a shared file. */
+    fun openTorrentFile(uri: Uri) {
+        _navigate.value = Tab.HOME
+        fetchTorrent(uri.lastPathSegment?.substringAfterLast('/') ?: "torrent", magnet = false) {
+            torrents.fetchTorrentFile(uri)
+        }
+    }
+
+    /** A .torrent link the browser wants to download (sent with its cookies). */
+    fun openTorrentUrl(url: String, userAgent: String?) {
+        _navigate.value = Tab.HOME
+        fetchTorrent(url, magnet = false) { torrents.fetchTorrentUrl(url, userAgent) }
+    }
+
+    private fun fetchTorrent(label: String, magnet: Boolean, block: suspend () -> com.amyrmo.ddl.model.TorrentMeta) {
+        fetchJob?.cancel()
+        retryTorrent = { fetchTorrent(label, magnet, block) }
+        lastOfferedClip = label
+        _uiState.update {
+            it.copy(urlText = label, fetchState = FetchState.Loading(torrent = magnet), clipboardLink = null)
+        }
+        fetchJob = viewModelScope.launch {
+            try {
+                val meta = block()
+                _uiState.update {
+                    it.copy(
+                        fetchState = FetchState.Loaded(FetchResult.Torrent(meta)),
+                        selectedFiles = meta.files.map { f -> f.index }.toSet()
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { it.copy(fetchState = FetchState.Error(e.message ?: "torrent_failed")) }
+            }
+        }
+    }
+
+    fun toggleTorrentFile(index: Int) {
+        _uiState.update { s ->
+            val sel = if (index in s.selectedFiles) s.selectedFiles - index else s.selectedFiles + index
+            s.copy(selectedFiles = sel)
+        }
+    }
+
+    fun setAllTorrentFiles(selected: Boolean) {
+        _uiState.update { s ->
+            val all = ((s.fetchState as? FetchState.Loaded)?.result as? FetchResult.Torrent)
+                ?.meta?.files?.map { it.index }?.toSet() ?: emptySet()
+            s.copy(selectedFiles = if (selected) all else emptySet())
+        }
     }
 
     fun selectFormat(format: FormatChoice) {
@@ -291,9 +371,16 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                 if (chosen.isEmpty()) return
                 manager.enqueueEntries(chosen, format)
             }
+            is FetchResult.Torrent -> {
+                if (state.selectedFiles.isEmpty()) return
+                if (!torrents.start(result.meta, state.selectedFiles)) {
+                    _messages.tryEmit("torrent_exists")
+                    return
+                }
+            }
         }
         DownloadService.start(getApplication())
-        _uiState.update { it.copy(fetchState = FetchState.Idle, urlText = "", selectedEntries = emptySet()) }
+        _uiState.update { it.copy(fetchState = FetchState.Idle, urlText = "", selectedEntries = emptySet(), selectedFiles = emptySet()) }
     }
 
     /** The default audio choice: the format from Settings (MP3 if none) at the Settings bitrate. */
@@ -326,7 +413,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         DownloadService.start(getApplication())
     }
     fun retryDownload(id: String) = resumeDownload(id)
-    fun cancelDownload(id: String) = manager.cancel(id)
+    fun cancelDownload(id: String, keepFiles: Boolean = false) = manager.cancel(id, keepFiles)
     fun dismissDownload(id: String) = manager.dismiss(id)
     fun clearFinished() = manager.clearFinished()
 
@@ -419,16 +506,9 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
 
     fun setTreeUri(uri: Uri?) {
         val ctx = getApplication<Application>()
-        val old = settings.treeUri.value
-        if (old.isNotBlank()) {
-            runCatching {
-                ctx.contentResolver.releasePersistableUriPermission(
-                    Uri.parse(old),
-                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                )
-            }
-        }
+        // The old folder's grant is deliberately kept: 1.2.0 released it, so
+        // every file already saved there showed "file missing" in the
+        // Library and could no longer be played, shared or deleted.
         if (uri == null) {
             settings.setTreeUri("")
             return

@@ -97,6 +97,21 @@ data class PlaylistEntry(
     val uploader: String?
 )
 
+/** One file inside a torrent. [index] is libtorrent's file index. */
+data class TorrentFileEntry(val index: Int, val path: String, val size: Long)
+
+/** Metadata of a magnet link / .torrent file, shown before the download starts. */
+class TorrentMeta(
+    val name: String,
+    /** v1 info-hash, lower-case hex. */
+    val infoHash: String,
+    val totalSize: Long,
+    val files: List<TorrentFileEntry>,
+    /** The bencoded .torrent (from the file, or fetched from peers for a magnet). */
+    val torrentBytes: ByteArray,
+    val magnet: String?
+)
+
 /** What a URL resolved to. */
 sealed interface FetchResult {
     data class Single(val details: VideoDetails) : FetchResult
@@ -106,6 +121,12 @@ sealed interface FetchResult {
         val uploader: String?,
         val entries: List<PlaylistEntry>
     ) : FetchResult
+    data class Torrent(val meta: TorrentMeta) : FetchResult
+}
+
+/** What a running torrent is doing (shown in the queue and notification). */
+enum class TorrentPhase {
+    METADATA, CHECKING, DOWNLOADING, SEEDING, WAITING_WIFI, FINISHING
 }
 
 enum class DownloadStatus {
@@ -131,5 +152,17 @@ data class ActiveDownload(
     val postProcessing: Boolean = false,
     val filePath: String? = null,
     val error: String? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    // ---- torrents (1.3.0) ----
+    val isTorrent: Boolean = false,
+    val infoHash: String? = null,
+    val uploadSpeedText: String? = null,
+    val peers: Int = 0,
+    val seeds: Int = 0,
+    /** Wanted bytes (selected files) and how many of them are done. */
+    val totalBytes: Long = 0L,
+    val doneBytes: Long = 0L,
+    val torrentPhase: TorrentPhase? = null,
+    /** Finished and published, still uploading (Settings → seed after download). */
+    val seeding: Boolean = false
 )

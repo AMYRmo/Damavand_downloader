@@ -13,9 +13,17 @@ import java.util.Locale
  */
 object LocaleHelper {
 
+    /** The phone's locale before the app overrode the JVM default. */
+    private val systemDefault: Locale = Locale.getDefault()
+
     fun wrap(base: Context): Context {
         val lang = SettingsStore.readLanguage(base)
-        if (lang != "fa" && lang != "en") return base
+        if (lang != "fa" && lang != "en") {
+            // Back to "Phone language": undo the JVM default set for fa/en,
+            // or dates and numbers kept the old language until a restart.
+            Locale.setDefault(base.resources.configuration.locales[0] ?: systemDefault)
+            return base
+        }
         val locale = Locale.forLanguageTag(lang)
         Locale.setDefault(locale)
         val config = Configuration(base.resources.configuration)

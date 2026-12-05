@@ -38,6 +38,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
@@ -81,7 +84,11 @@ fun PlayerScreen(recordId: String, viewModel: DownloadViewModel, onBack: () -> U
         }
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
+        // Set on dispose: a controller arriving after the screen is gone is
+        // ignored (1.2.0 then started playback / showed an error toast).
+        var disposed = false
         future.addListener({
+            if (disposed) return@addListener
             try {
                 val c = future.get()
                 controller = c
@@ -106,11 +113,24 @@ fun PlayerScreen(recordId: String, viewModel: DownloadViewModel, onBack: () -> U
             }
         }, ContextCompat.getMainExecutor(context))
         onDispose {
+            disposed = true
             val c = controller
             if (c != null && !keepPlaying) c.pause()
             controller = null
             MediaController.releaseFuture(future)
         }
+    }
+
+    // Leaving the app (Home button / another app) pauses a video too, unless
+    // background play is on; 1.2.0 kept playing the sound of a video with no
+    // way back except the media notification.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && !keepPlaying) controller?.pause()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     Column(Modifier.fillMaxSize().background(Color.Black)) {

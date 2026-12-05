@@ -5,6 +5,7 @@ import androidx.room.Room
 import com.amyrmo.ddl.data.DdlDatabase
 import com.amyrmo.ddl.data.DownloadManager
 import com.amyrmo.ddl.data.SettingsStore
+import com.amyrmo.ddl.data.TorrentManager
 import com.amyrmo.ddl.data.YtDlpEngine
 import com.amyrmo.ddl.service.DownloadService
 import com.amyrmo.ddl.util.LocaleHelper
@@ -35,6 +36,9 @@ class DdlApplication : Application() {
     lateinit var database: DdlDatabase
         private set
 
+    lateinit var torrentManager: TorrentManager
+        private set
+
     override fun onCreate() {
         super.onCreate()
         settingsStore = SettingsStore(this)
@@ -42,9 +46,11 @@ class DdlApplication : Application() {
         // A real migration: v1.0.0's fallbackToDestructiveMigration would
         // have erased the history on this schema change.
         database = Room.databaseBuilder(this, DdlDatabase::class.java, "ddl.db")
-            .addMigrations(DdlDatabase.MIGRATION_1_2)
+            .addMigrations(DdlDatabase.MIGRATION_1_2, DdlDatabase.MIGRATION_2_3)
             .build()
         downloadManager = DownloadManager(this, engine, database.historyDao(), settingsStore)
+        torrentManager = TorrentManager(this, database.torrentDao(), database.historyDao(), settingsStore, downloadManager)
+        downloadManager.torrents = torrentManager
         DownloadService.createChannels(this)
         appScope.launch { settingsStore.migrateFromDataStore() }
         appScope.launch { engine.init() }

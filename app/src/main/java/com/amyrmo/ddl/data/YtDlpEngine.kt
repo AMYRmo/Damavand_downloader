@@ -15,7 +15,11 @@ import com.yausername.youtubedl_android.YoutubeDLException
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -176,12 +180,30 @@ class YtDlpEngine(
         awaitReady()
         applyCommon(req)
         val processId = "info-" + UUID.randomUUID()
-        val resp = try {
-            YoutubeDL.getInstance().execute(req, processId, null)
-        } catch (e: YoutubeDL.CanceledException) {
-            throw EngineException("cancelled")
-        } catch (e: YoutubeDLException) {
-            throw EngineException(cleanError(e.message))
+        // Cancelling the coroutine (new link, cleared card, next search) must
+        // also kill yt-dlp: 1.2.0 left every abandoned Python process running
+        // to the end, so fast re-searching stacked up several of them.
+        val resp = coroutineScope {
+            val finished = AtomicBoolean(false)
+            // Runs on another IO thread while execute() blocks this one.
+            val watcher = launch {
+                try {
+                    awaitCancellation()
+                } finally {
+                    // Qualified: a bare cancel(String) here is CoroutineScope.cancel.
+                    if (!finished.get()) this@YtDlpEngine.cancel(processId)
+                }
+            }
+            try {
+                YoutubeDL.getInstance().execute(req, processId, null)
+            } catch (e: YoutubeDL.CanceledException) {
+                throw EngineException("cancelled")
+            } catch (e: YoutubeDLException) {
+                throw EngineException(cleanError(e.message))
+            } finally {
+                finished.set(true)
+                watcher.cancel()
+            }
         }
         val out = resp.out.trim()
         val start = out.indexOf('{')
@@ -346,6 +368,10 @@ class YtDlpEngine(
     private fun parseEntries(arr: JSONArray?): List<PlaylistEntry> {
         if (arr == null) return emptyList()
         val list = ArrayList<PlaylistEntry>()
+        // The URL is the list key and the selection key: a playlist that has
+        // the same video twice crashed the Home list in 1.2.0 (duplicate
+        // LazyColumn key).
+        val seen = HashSet<String>()
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val id = o.optString("id", "")
@@ -358,7 +384,7 @@ class YtDlpEngine(
                     url
                 }
             }
-            if (url.isBlank()) continue
+            if (url.isBlank() || !seen.add(url)) continue
             val isYt = ie.startsWith("Youtube", true) || url.contains("youtube.com") || url.contains("youtu.be")
             val thumb = bestThumbnail(o)
                 ?: if (isYt && id.isNotEmpty() && ie.equals("Youtube", true)) "https://i.ytimg.com/vi/$id/mqdefault.jpg" else null

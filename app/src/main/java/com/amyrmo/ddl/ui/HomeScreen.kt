@@ -2,6 +2,9 @@
 
 package com.amyrmo.ddl.ui
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,6 +33,10 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -38,6 +45,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -52,6 +60,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,6 +83,9 @@ import com.amyrmo.ddl.model.DownloadStatus
 import com.amyrmo.ddl.model.FetchResult
 import com.amyrmo.ddl.model.FormatChoice
 import com.amyrmo.ddl.model.PlaylistEntry
+import com.amyrmo.ddl.model.TorrentFileEntry
+import com.amyrmo.ddl.model.TorrentMeta
+import com.amyrmo.ddl.model.TorrentPhase
 import com.amyrmo.ddl.model.VideoDetails
 import com.amyrmo.ddl.ui.theme.DdlColors
 import com.amyrmo.ddl.util.formatDuration
@@ -91,6 +105,8 @@ fun HomeScreen(viewModel: DownloadViewModel, onOpenSettings: () -> Unit) {
     val active by viewModel.activeDownloads.collectAsStateWithLifecycle()
     val engineState by viewModel.engineState.collectAsStateWithLifecycle()
     val playlist = ((uiState.fetchState as? FetchState.Loaded)?.result as? FetchResult.Playlist)
+    val torrent = ((uiState.fetchState as? FetchState.Loaded)?.result as? FetchResult.Torrent)?.meta
+    var cancelTorrent by remember { mutableStateOf<ActiveDownload?>(null) }
 
     LazyColumn(
         modifier = Modifier
@@ -144,6 +160,24 @@ fun HomeScreen(viewModel: DownloadViewModel, onOpenSettings: () -> Unit) {
             }
         }
 
+        if (torrent != null) {
+            item(key = "t-header") {
+                val allSelected = uiState.selectedFiles.size == torrent.files.size
+                SectionHeader(
+                    title = stringResource(R.string.torrent_files, torrent.files.size),
+                    actionLabel = stringResource(if (allSelected) R.string.select_none else R.string.select_all),
+                    onAction = { viewModel.setAllTorrentFiles(!allSelected) }
+                )
+            }
+            items(torrent.files, key = { "tf-" + it.index }) { file ->
+                TorrentFileRow(
+                    file = file,
+                    checked = file.index in uiState.selectedFiles,
+                    onToggle = { viewModel.toggleTorrentFile(file.index) }
+                )
+            }
+        }
+
         if (active.isNotEmpty()) {
             item(key = "q-header") {
                 SectionHeader(
@@ -163,11 +197,18 @@ fun HomeScreen(viewModel: DownloadViewModel, onOpenSettings: () -> Unit) {
                     onPause = { viewModel.pauseDownload(item.id) },
                     onResume = { viewModel.resumeDownload(item.id) },
                     onRetry = { viewModel.retryDownload(item.id) },
-                    onCancel = { viewModel.cancelDownload(item.id) },
+                    onCancel = {
+                        // A torrent asks whether to keep the finished files.
+                        if (item.isTorrent && !item.seeding && item.doneBytes > 0) {
+                            cancelTorrent = item
+                        } else {
+                            viewModel.cancelDownload(item.id)
+                        }
+                    },
                     onDismiss = { viewModel.dismissDownload(item.id) }
                 )
             }
-        } else if (playlist == null) {
+        } else if (playlist == null && torrent == null) {
             item(key = "empty") {
                 EmptyState(
                     icon = Icons.Default.Download,
@@ -178,6 +219,27 @@ fun HomeScreen(viewModel: DownloadViewModel, onOpenSettings: () -> Unit) {
         }
 
         item { Spacer(Modifier.height(8.dp)) }
+    }
+
+    cancelTorrent?.let { item ->
+        AlertDialog(
+            onDismissRequest = { cancelTorrent = null },
+            title = { Text(stringResource(R.string.torrent_remove_title)) },
+            text = { Text(stringResource(R.string.torrent_remove_body, item.title)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    cancelTorrent = null
+                    viewModel.cancelDownload(item.id, keepFiles = false)
+                }) { Text(stringResource(R.string.torrent_remove_delete), color = DdlColors.AccentRed) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    cancelTorrent = null
+                    viewModel.cancelDownload(item.id, keepFiles = true)
+                }) { Text(stringResource(R.string.torrent_remove_keep)) }
+            },
+            containerColor = DdlColors.SurfaceRaised
+        )
     }
 }
 
@@ -276,7 +338,11 @@ private fun GlassDownloadCard(uiState: HomeUiState, engineState: EngineState, vi
                         CircularProgressIndicator(Modifier.size(20.dp), color = DdlColors.AccentRed, strokeWidth = 2.dp)
                         Text(
                             text = stringResource(
-                                if (engineState is EngineState.Starting) R.string.engine_starting else R.string.fetching
+                                when {
+                                    state.torrent -> R.string.torrent_fetching
+                                    engineState is EngineState.Starting -> R.string.engine_starting
+                                    else -> R.string.fetching
+                                }
                             ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = DdlColors.TextSecondary
@@ -292,7 +358,7 @@ private fun GlassDownloadCard(uiState: HomeUiState, engineState: EngineState, vi
                             maxLines = 4,
                             overflow = TextOverflow.Ellipsis
                         )
-                        TextButton(onClick = viewModel::fetchInfo) {
+                        TextButton(onClick = viewModel::retryFetch) {
                             Text(stringResource(R.string.retry), color = DdlColors.TextPrimary)
                         }
                     }
@@ -332,6 +398,16 @@ private fun GlassDownloadCard(uiState: HomeUiState, engineState: EngineState, vi
                             onClick = viewModel::startDownload
                         )
                     }
+                    is FetchResult.Torrent -> {
+                        val selectedSize = r.meta.files.filter { it.index in uiState.selectedFiles }.sumOf { it.size }
+                        TorrentInfoBlock(r.meta, selectedSize, uiState.selectedFiles.size)
+                        DownloadButton(
+                            text = stringResource(R.string.torrent_download_selected, uiState.selectedFiles.size) +
+                                (formatFileSize(selectedSize).takeIf { it.isNotEmpty() }?.let { " · " + ltr(it) } ?: ""),
+                            enabled = uiState.selectedFiles.isNotEmpty(),
+                            onClick = viewModel::startDownload
+                        )
+                    }
                 }
                 is FetchState.Idle -> {
                     Button(
@@ -346,6 +422,23 @@ private fun GlassDownloadCard(uiState: HomeUiState, engineState: EngineState, vi
                         Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(stringResource(R.string.fetch_info), style = MaterialTheme.typography.labelLarge)
+                    }
+                    // Torrents (1.3.0): a magnet link goes in the box above;
+                    // a .torrent file is picked here.
+                    val pickTorrent = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+                        if (uri != null) viewModel.openTorrentFile(uri)
+                    }
+                    TextButton(
+                        onClick = {
+                            runCatching {
+                                pickTorrent.launch(arrayOf("application/x-bittorrent", "application/octet-stream", "*/*"))
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.FolderOpen, contentDescription = null, tint = DdlColors.TextSecondary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.torrent_open_file), color = DdlColors.TextSecondary)
                     }
                     when (engineState) {
                         is EngineState.Starting -> Text(
@@ -391,6 +484,13 @@ fun errorText(message: String): String {
         message == "empty_playlist" -> stringResource(R.string.error_empty_playlist)
         message == "no_output_file" -> stringResource(R.string.error_no_output)
         message == "search_failed" -> stringResource(R.string.error_search_failed)
+        message == "torrent_bad_magnet" -> stringResource(R.string.error_torrent_bad_magnet)
+        message == "torrent_bad_file" -> stringResource(R.string.error_torrent_bad_file)
+        message == "torrent_no_metadata" -> stringResource(R.string.error_torrent_no_metadata)
+        message == "torrent_unsupported" -> stringResource(R.string.error_torrent_unsupported)
+        message == "torrent_wifi_only" -> stringResource(R.string.error_torrent_wifi_only)
+        message == "torrent_download_failed" -> stringResource(R.string.error_torrent_download_failed)
+        message == "torrent_failed" -> stringResource(R.string.error_torrent_failed)
         message.contains("Sign in to confirm", true) || message.contains("login", true) ||
             message.contains("cookies", true) -> stringResource(R.string.error_needs_login, message)
         message.contains("Unable to download webpage", true) || message.contains("timed out", true) ||
@@ -581,15 +681,31 @@ private fun ActiveDownloadRow(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Thumb(url = item.thumbnailUrl, modifier = Modifier.size(56.dp), placeholder = Icons.Default.Download)
+            Thumb(
+                url = item.thumbnailUrl,
+                modifier = Modifier.size(56.dp),
+                placeholder = if (item.isTorrent) Icons.Default.Hub else Icons.Default.Download
+            )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(item.title, style = MaterialTheme.typography.titleSmall, color = DdlColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(statusLine(item), style = MaterialTheme.typography.bodySmall, color = DdlColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    statusLine(item),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DdlColors.TextSecondary,
+                    maxLines = if (item.isTorrent) 2 else 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             when (item.status) {
-                DownloadStatus.RUNNING, DownloadStatus.QUEUED -> IconButton(onClick = onPause, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.Pause, stringResource(R.string.pause), tint = DdlColors.TextPrimary)
+                DownloadStatus.RUNNING, DownloadStatus.QUEUED -> if (item.seeding) {
+                    IconButton(onClick = onPause, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.Stop, stringResource(R.string.torrent_stop_seeding), tint = DdlColors.TextPrimary)
+                    }
+                } else {
+                    IconButton(onClick = onPause, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.Pause, stringResource(R.string.pause), tint = DdlColors.TextPrimary)
+                    }
                 }
                 DownloadStatus.PAUSED -> IconButton(onClick = onResume, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.PlayArrow, stringResource(R.string.resume), tint = DdlColors.TextPrimary)
@@ -610,7 +726,11 @@ private fun ActiveDownloadRow(
                 )
             }
         }
-        if (item.status == DownloadStatus.RUNNING && item.postProcessing) {
+        if (item.status == DownloadStatus.RUNNING && item.seeding) {
+            // Already in the library: no bar while seeding.
+        } else if (item.status == DownloadStatus.RUNNING && (item.postProcessing ||
+                item.torrentPhase == TorrentPhase.METADATA || item.torrentPhase == TorrentPhase.CHECKING)
+        ) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = DdlColors.AccentRed, trackColor = DdlColors.Outline)
         } else if (item.status == DownloadStatus.RUNNING || item.status == DownloadStatus.PAUSED) {
             LinearProgressIndicator(
@@ -627,7 +747,108 @@ private fun ActiveDownloadRow(
 }
 
 @Composable
+private fun torrentStatusLine(item: ActiveDownload): String {
+    val sizes = if (item.totalBytes > 0) {
+        " · " + ltr("${formatFileSize(item.doneBytes).ifEmpty { "0 B" }} / ${formatFileSize(item.totalBytes)}")
+    } else {
+        ""
+    }
+    val peers = stringResource(R.string.torrent_peers, item.peers, item.seeds)
+    return when (item.status) {
+        DownloadStatus.QUEUED -> stringResource(R.string.status_queued)
+        DownloadStatus.RUNNING -> when {
+            item.seeding -> stringResource(R.string.torrent_seeding) + " · " + ltr("↑ ${item.uploadSpeedText ?: "0 B/s"}") + " · " + peers
+            item.postProcessing || item.torrentPhase == TorrentPhase.FINISHING -> stringResource(R.string.torrent_saving)
+            item.torrentPhase == TorrentPhase.WAITING_WIFI -> stringResource(R.string.torrent_waiting_wifi) + sizes
+            item.torrentPhase == TorrentPhase.METADATA -> stringResource(R.string.torrent_metadata) + " · " + peers
+            item.torrentPhase == TorrentPhase.CHECKING || item.torrentPhase == null -> stringResource(R.string.torrent_checking)
+            else -> {
+                val eta = if (item.etaSeconds >= 0) " · ${formatEta(item.etaSeconds)}" else ""
+                ltr("${formatPercent(item.progress)} · ↓ ${item.speedText ?: "0 B/s"} · ↑ ${item.uploadSpeedText ?: "0 B/s"}$eta") +
+                    " · " + peers + sizes
+            }
+        }
+        DownloadStatus.PAUSED -> stringResource(R.string.status_paused, ltr(formatPercent(item.progress))) + sizes
+        DownloadStatus.COMPLETED -> stringResource(R.string.status_done)
+        DownloadStatus.FAILED -> stringResource(R.string.status_failed)
+        DownloadStatus.CANCELLED -> stringResource(R.string.status_cancelled)
+    }
+}
+
+@Composable
+private fun TorrentInfoBlock(meta: TorrentMeta, selectedSize: Long, selectedCount: Int) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(DdlColors.SurfaceRaised),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Default.Hub, contentDescription = null, tint = DdlColors.AccentRed)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(meta.name, style = MaterialTheme.typography.titleMedium, color = DdlColors.TextPrimary, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(
+                stringResource(R.string.torrent_summary, meta.files.size, ltr(formatFileSize(meta.totalSize))),
+                style = MaterialTheme.typography.bodySmall,
+                color = DdlColors.TextSecondary
+            )
+            Text(
+                stringResource(R.string.torrent_selected, selectedCount, ltr(formatFileSize(selectedSize).ifEmpty { "0 B" })),
+                style = MaterialTheme.typography.bodySmall,
+                color = DdlColors.TextSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun TorrentFileRow(file: TorrentFileEntry, checked: Boolean, onToggle: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .ddlCard()
+            .clickable(onClick = onToggle)
+            .padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = { onToggle() },
+            colors = CheckboxDefaults.colors(
+                checkedColor = DdlColors.AccentRed,
+                uncheckedColor = DdlColors.TextSecondary,
+                checkmarkColor = DdlColors.OnAccent
+            )
+        )
+        Icon(Icons.AutoMirrored.Filled.InsertDriveFile, contentDescription = null, tint = DdlColors.TextDisabled, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            // File names are shown left-to-right, like links.
+            Text(
+                ltr(file.path.substringAfterLast('/')),
+                style = MaterialTheme.typography.titleSmall,
+                color = DdlColors.TextPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            val folder = file.path.substringBeforeLast('/', "")
+            Text(
+                ltr(listOf(formatFileSize(file.size), folder).filter { it.isNotEmpty() }.joinToString(" · ")),
+                style = MaterialTheme.typography.bodySmall,
+                color = DdlColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun statusLine(item: ActiveDownload): String {
+    if (item.isTorrent) return torrentStatusLine(item)
     val fmt = if (item.format is FormatChoice.Best) stringResource(R.string.quality_best) else item.format.label
     return when (item.status) {
         DownloadStatus.QUEUED -> stringResource(R.string.status_queued) + " · " + ltr(fmt)

@@ -64,6 +64,16 @@ class DownloadManager(
     /** Ids the user stopped on purpose (pause / cancel): their errors are not failures. */
     private val stopRequested = ConcurrentHashMap.newKeySet<String>()
 
+    /** Serialises Room writes of the live state (see [persist]). */
+    private val persistLock = Mutex()
+
+    /**
+     * Torrents (1.3.0) share this list, the queue UI and the foreground
+     * service; their work is done by [TorrentManager]. Set by the Application.
+     */
+    @Volatile
+    var torrents: TorrentManager? = null
+
     private val _activeDownloads = MutableStateFlow<List<ActiveDownload>>(emptyList())
     val activeDownloads: StateFlow<List<ActiveDownload>> = _activeDownloads.asStateFlow()
 
@@ -158,6 +168,10 @@ class DownloadManager(
     fun pause(id: String) {
         val item = find(id) ?: return
         if (item.status != DownloadStatus.RUNNING && item.status != DownloadStatus.QUEUED) return
+        if (item.isTorrent) {
+            torrents?.pause(id)
+            return
+        }
         // State first, then kill: the dying process must already see PAUSED.
         stopRequested += id
         updateItem(id) { it.copy(status = DownloadStatus.PAUSED, speedText = null, etaSeconds = -1) }
@@ -177,6 +191,10 @@ class DownloadManager(
     fun resume(id: String) {
         val item = find(id) ?: return
         if (item.status != DownloadStatus.PAUSED && item.status != DownloadStatus.FAILED) return
+        if (item.isTorrent) {
+            torrents?.resume(id)
+            return
+        }
         updateItem(id) { it.copy(status = DownloadStatus.QUEUED, error = null) }
         scope.launch {
             find(id)?.let { persist(it) }
@@ -186,8 +204,13 @@ class DownloadManager(
 
     fun retry(id: String) = resume(id)
 
-    fun cancel(id: String) {
-        find(id) ?: return
+    /** [keepFiles] only matters for torrents: publish the files finished so far. */
+    fun cancel(id: String, keepFiles: Boolean = false) {
+        val item = find(id) ?: return
+        if (item.isTorrent) {
+            torrents?.cancel(id, keepFiles)
+            return
+        }
         stopRequested += id
         processIds[id]?.let { engine.cancel(it) }
         _activeDownloads.update { list -> list.filterNot { it.id == id } }
@@ -208,6 +231,10 @@ class DownloadManager(
     fun dismiss(id: String) {
         val item = find(id) ?: return
         if (item.status == DownloadStatus.RUNNING || item.status == DownloadStatus.QUEUED) return
+        if (item.isTorrent && item.status != DownloadStatus.COMPLETED) {
+            torrents?.cancel(id, keepFiles = false)
+            return
+        }
         _activeDownloads.update { list -> list.filterNot { it.id == id } }
         if (item.status != DownloadStatus.COMPLETED) {
             scope.launch {
@@ -221,14 +248,37 @@ class DownloadManager(
         _activeDownloads.update { list -> list.filterNot { it.status == DownloadStatus.COMPLETED } }
     }
 
+    // ---- hooks for TorrentManager --------------------------------------
+
+    internal fun addExternal(items: List<ActiveDownload>) {
+        if (items.isEmpty()) return
+        _activeDownloads.update { current ->
+            val ids = current.map { it.id }.toSet()
+            current + items.filter { it.id !in ids }
+        }
+    }
+
+    internal fun updateExternal(id: String, transform: (ActiveDownload) -> ActiveDownload) = updateItem(id, transform)
+
+    internal fun removeExternal(id: String) {
+        _activeDownloads.update { list -> list.filterNot { it.id == id } }
+    }
+
+    internal fun findItem(id: String): ActiveDownload? = find(id)
+
+    internal fun emitFinished(event: FinishedEvent) {
+        _finished.tryEmit(event)
+    }
+
     /** Starts queued items while fewer than the limit are running. */
     private suspend fun pump() = lock.withLock {
         val limit = settings.maxConcurrent.value.coerceAtLeast(1)
         val list = _activeDownloads.value
-        var running = list.count { it.status == DownloadStatus.RUNNING }
+        // Torrents are scheduled by libtorrent, not by this limit.
+        var running = list.count { it.status == DownloadStatus.RUNNING && !it.isTorrent }
         for (item in list) {
             if (running >= limit) break
-            if (item.status != DownloadStatus.QUEUED) continue
+            if (item.status != DownloadStatus.QUEUED || item.isTorrent) continue
             if (jobs[item.id]?.isActive == true) continue
             running++
             updateItem(item.id) { it.copy(status = DownloadStatus.RUNNING, postProcessing = false) }
@@ -287,7 +337,12 @@ class DownloadManager(
                 val now = System.currentTimeMillis()
                 if (now - lastPersist > 5000) {
                     lastPersist = now
-                    find(id)?.let { scope.launch { persist(it) } }
+                    // Read the state when the write runs, not now: 1.2.0
+                    // wrote this snapshot later, so a late RUNNING row could
+                    // overwrite the COMPLETED one (the file vanished from the
+                    // library and was downloaded again on the next launch)
+                    // or re-create the row of a cancelled download.
+                    scope.launch { persistCurrent(id) }
                 }
             }
             if (id in stopRequested) return
@@ -296,7 +351,13 @@ class DownloadManager(
                 context, produced, settings.folderName.value, settings.treeUri.value
             )
             workDir.deleteRecursively()
-            val done = find(id) ?: return
+            val done = find(id)
+            if (done == null || id in stopRequested) {
+                // Cancelled while the file was being copied out: 1.2.0 left
+                // the published file in Download/ with no library entry.
+                MediaPublisher.deletePublished(context, published)
+                return
+            }
             val record = done.toRecord(DownloadStatus.COMPLETED).copy(
                 filePath = published.path,
                 mediaUri = published.uri.toString(),
@@ -304,16 +365,20 @@ class DownloadManager(
                 fileSizeBytes = published.size,
                 progress = 1f
             )
-            historyDao.insert(record)
-            updateItem(id) {
-                it.copy(
-                    status = DownloadStatus.COMPLETED,
-                    progress = 1f,
-                    postProcessing = false,
-                    filePath = published.path ?: published.uri.toString(),
-                    speedText = null,
-                    etaSeconds = -1
-                )
+            // COMPLETED in memory and in Room under one lock, so no progress
+            // write can land between the two.
+            persistLock.withLock {
+                updateItem(id) {
+                    it.copy(
+                        status = DownloadStatus.COMPLETED,
+                        progress = 1f,
+                        postProcessing = false,
+                        filePath = published.path ?: published.uri.toString(),
+                        speedText = null,
+                        etaSeconds = -1
+                    )
+                }
+                historyDao.insert(record)
             }
             _finished.tryEmit(FinishedEvent(id, done.title, true))
         } catch (e: Throwable) {
@@ -336,8 +401,16 @@ class DownloadManager(
         }
     }
 
-    private suspend fun persist(item: ActiveDownload) {
-        if (item.status == DownloadStatus.COMPLETED) return
+    private suspend fun persist(item: ActiveDownload) = persistCurrent(item.id)
+
+    /**
+     * Writes the item's current state. The state is read inside the lock, so
+     * a stale snapshot can never overwrite a newer row; completed, removed
+     * and torrent items (own table) are skipped.
+     */
+    private suspend fun persistCurrent(id: String) = persistLock.withLock {
+        val item = find(id) ?: return@withLock
+        if (item.status == DownloadStatus.COMPLETED || item.isTorrent) return@withLock
         try {
             historyDao.insert(item.toRecord(item.status))
         } catch (e: Exception) {

@@ -47,6 +47,10 @@ object MediaPublisher {
             "mkv" -> "video/x-matroska"
             "mov" -> "video/quicktime"
             "3gp" -> "video/3gpp"
+            "avi" -> "video/x-msvideo"
+            "ts", "m2ts" -> "video/mp2t"
+            "flv" -> "video/x-flv"
+            "wmv" -> "video/x-ms-wmv"
             "mp3" -> "audio/mpeg"
             "m4a", "aac" -> "audio/mp4"
             "opus", "ogg", "oga" -> "audio/ogg"
@@ -56,19 +60,37 @@ object MediaPublisher {
         }
     }
 
-    fun publish(context: Context, file: File, folderName: String, treeUri: String): PublishedFile {
+    /**
+     * [subDir] (torrents) puts the file in a sub-folder of the target
+     * ("Show/Season 1"). [keepSource] copies instead of moving, so a torrent
+     * can keep seeding from its private copy.
+     */
+    fun publish(
+        context: Context,
+        file: File,
+        folderName: String,
+        treeUri: String,
+        subDir: String? = null,
+        keepSource: Boolean = false
+    ): PublishedFile {
+        val sub = subDir?.split('/')?.map { cleanSegment(it) }?.filter { it.isNotEmpty() }.orEmpty()
         if (treeUri.isNotBlank()) {
-            runCatching { return publishToTree(context, file, Uri.parse(treeUri)) }
+            runCatching { return publishToTree(context, file, Uri.parse(treeUri), sub, keepSource) }
             // The SAF grant can be revoked; fall back to Download/<folder>.
         }
+        val folder = (listOf(folderName) + sub).joinToString("/")
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            publishToMediaStore(context, file, folderName)
+            publishToMediaStore(context, file, folder, keepSource)
         } else {
-            publishLegacy(context, file, folderName)
+            publishLegacy(context, file, folder, keepSource)
         }
     }
 
-    private fun publishToMediaStore(context: Context, file: File, folderName: String): PublishedFile {
+    /** A folder / file name segment safe on FAT/exFAT SD cards and MediaStore. */
+    fun cleanSegment(s: String): String =
+        s.replace(Regex("""[\\/:*?"<>|\u0000-\u001f]"""), "_").trim().trim('.').take(120)
+
+    private fun publishToMediaStore(context: Context, file: File, folderName: String, keepSource: Boolean): PublishedFile {
         val resolver = context.contentResolver
         val mime = mimeFor(file.name)
         val size = file.length()
@@ -101,52 +123,63 @@ object MediaPublisher {
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
             "$folderName/$name"
         ).absolutePath
-        file.delete()
+        if (!keepSource) file.delete()
         return PublishedFile(uri, path, name, mime, size)
     }
 
-    private fun publishLegacy(context: Context, file: File, folderName: String): PublishedFile {
+    private fun publishLegacy(context: Context, file: File, folderName: String, keepSource: Boolean): PublishedFile {
         val mime = mimeFor(file.name)
         val size = file.length()
+        fun place(t: File) {
+            if (keepSource || !file.renameTo(t)) {
+                file.copyTo(t)
+                if (!keepSource) file.delete()
+            }
+        }
         @Suppress("DEPRECATION")
         val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), folderName)
         val target = try {
             dir.mkdirs()
             if (!dir.canWrite()) throw SecurityException("no write access")
-            uniqueTarget(dir, file.name).also { t ->
-                if (!file.renameTo(t)) {
-                    file.copyTo(t)
-                    file.delete()
-                }
-            }
+            uniqueTarget(dir, file.name).also { place(it) }
         } catch (e: Exception) {
             // Permission denied on Android 8-9: keep the file in the app's
             // own external folder so the download is not lost.
             val own = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), folderName)
             own.mkdirs()
-            uniqueTarget(own, file.name).also { t ->
-                if (!file.renameTo(t)) {
-                    file.copyTo(t)
-                    file.delete()
-                }
-            }
+            uniqueTarget(own, file.name).also { place(it) }
         }
         MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), arrayOf(mime), null)
         val uri = FileProvider.getUriForFile(context, AUTHORITY, target)
         return PublishedFile(uri, target.absolutePath, target.name, mime, size)
     }
 
-    private fun publishToTree(context: Context, file: File, tree: Uri): PublishedFile {
-        val dir = DocumentFile.fromTreeUri(context, tree) ?: throw IllegalStateException("bad tree")
+    private fun publishToTree(context: Context, file: File, tree: Uri, sub: List<String>, keepSource: Boolean): PublishedFile {
+        var dir = DocumentFile.fromTreeUri(context, tree) ?: throw IllegalStateException("bad tree")
         if (!dir.canWrite()) throw SecurityException("tree not writable")
+        for (segment in sub) {
+            dir = dir.findFile(segment)?.takeIf { it.isDirectory }
+                ?: dir.createDirectory(segment)
+                ?: throw IllegalStateException("createDirectory failed")
+        }
         val mime = mimeFor(file.name)
         val size = file.length()
-        val doc = dir.createFile(mime, file.nameWithoutExtension)
+        // Full name + octet-stream: the provider keeps the name exactly.
+        // 1.2.0 passed the name without its extension and let the provider
+        // add one from the MIME type, which gave M4A files no extension on
+        // Android 8-9 (no "audio/mp4" mapping) and renamed .opus to .ogg.
+        val doc = dir.createFile("application/octet-stream", file.name)
             ?: throw IllegalStateException("createFile failed")
-        context.contentResolver.openOutputStream(doc.uri)?.use { out ->
-            file.inputStream().use { it.copyTo(out, 256 * 1024) }
-        } ?: throw IllegalStateException("Cannot open output")
-        file.delete()
+        try {
+            context.contentResolver.openOutputStream(doc.uri)?.use { out ->
+                file.inputStream().use { it.copyTo(out, 256 * 1024) }
+            } ?: throw IllegalStateException("Cannot open output")
+        } catch (e: Exception) {
+            // Do not leave a half-written file behind before the fallback.
+            runCatching { doc.delete() }
+            throw e
+        }
+        if (!keepSource) file.delete()
         return PublishedFile(doc.uri, null, doc.name ?: file.name, mime, size)
     }
 
@@ -186,6 +219,20 @@ object MediaPublisher {
             }
         }
         return record.filePath?.let { File(it).isFile } == true
+    }
+
+    /** Removes a file [publish] just wrote (download cancelled meanwhile). */
+    fun deletePublished(context: Context, published: PublishedFile) {
+        runCatching {
+            delete(
+                context,
+                DownloadRecord(
+                    id = "", url = "", title = published.name, thumbnailUrl = null, durationSec = 0,
+                    formatLabel = "", filePath = published.path, fileSizeBytes = 0, status = "",
+                    createdAt = 0, mediaUri = published.uri.toString()
+                )
+            )
+        }
     }
 
     fun delete(context: Context, record: DownloadRecord): Boolean {

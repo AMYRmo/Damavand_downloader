@@ -94,6 +94,36 @@ class SettingsStore(private val context: Context) {
     private val _preferH264 = bool(K_PREFER_H264, true)
     val preferH264: StateFlow<Boolean> = _preferH264.asStateFlow()
 
+    // ---- torrents (1.3.0) ----
+
+    /** Max torrent download / upload speed in KB/s; 0 = unlimited. */
+    private val _torrentMaxDown = int(K_T_MAX_DOWN, 0)
+    val torrentMaxDown: StateFlow<Int> = _torrentMaxDown.asStateFlow()
+    private val _torrentMaxUp = int(K_T_MAX_UP, 0)
+    val torrentMaxUp: StateFlow<Int> = _torrentMaxUp.asStateFlow()
+
+    /** Keep uploading after the download is done (off: stop when done). */
+    private val _torrentSeed = bool(K_T_SEED, false)
+    val torrentSeed: StateFlow<Boolean> = _torrentSeed.asStateFlow()
+
+    /** Torrents only run on Wi-Fi / unmetered networks. */
+    private val _torrentWifiOnly = bool(K_T_WIFI, false)
+    val torrentWifiOnly: StateFlow<Boolean> = _torrentWifiOnly.asStateFlow()
+
+    private val _torrentDht = bool(K_T_DHT, true)
+    val torrentDht: StateFlow<Boolean> = _torrentDht.asStateFlow()
+
+    fun setTorrentMaxDown(kb: Int) = putInt(K_T_MAX_DOWN, kb.coerceAtLeast(0), _torrentMaxDown)
+    fun setTorrentMaxUp(kb: Int) = putInt(K_T_MAX_UP, kb.coerceAtLeast(0), _torrentMaxUp)
+    fun setTorrentSeed(v: Boolean) = putBool(K_T_SEED, v, _torrentSeed)
+    fun setTorrentWifiOnly(v: Boolean) = putBool(K_T_WIFI, v, _torrentWifiOnly)
+    fun setTorrentDht(v: Boolean) = putBool(K_T_DHT, v, _torrentDht)
+
+    private fun putInt(key: String, v: Int, flow: MutableStateFlow<Int>) {
+        prefs.edit().putInt(key, v).apply()
+        flow.value = v
+    }
+
     fun setDefaultQuality(choice: FormatChoice) {
         prefs.edit().putString(K_QUALITY, choice.key).apply()
         _defaultQuality.value = choice
@@ -184,6 +214,14 @@ class SettingsStore(private val context: Context) {
         private const val K_AUDIO_BITRATE = "audio_bitrate"
         private const val K_PREFER_H264 = "prefer_h264"
         private const val K_MIGRATED = "migrated_from_datastore"
+        private const val K_T_MAX_DOWN = "torrent_max_down_kb"
+        private const val K_T_MAX_UP = "torrent_max_up_kb"
+        private const val K_T_SEED = "torrent_seed"
+        private const val K_T_WIFI = "torrent_wifi_only"
+        private const val K_T_DHT = "torrent_dht"
+
+        /** Speed-limit presets in KB/s (0 = unlimited). */
+        val TORRENT_SPEEDS = listOf(0, 256, 512, 1024, 2048, 5120, 10240)
 
         fun sanitizeFolder(v: String): String =
             v.trim().replace(Regex("""[\\:*?"<>|]"""), "").trim('/').replace(Regex("/+"), "/")

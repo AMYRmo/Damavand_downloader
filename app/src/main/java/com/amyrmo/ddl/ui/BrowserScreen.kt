@@ -108,7 +108,11 @@ fun createBrowserWebView(context: Context): WebView = WebView(context).apply {
  * Direct file links the page tries to download are sent there too.
  */
 @Composable
-fun BrowserScreen(webView: WebView, onDownload: (String) -> Unit) {
+fun BrowserScreen(
+    webView: WebView,
+    onDownload: (String) -> Unit,
+    onTorrentFile: (url: String, userAgent: String?) -> Unit
+) {
     val focus = LocalFocusManager.current
     var address by remember { mutableStateOf(webView.url ?: "") }
     var currentUrl by remember { mutableStateOf(webView.url) }
@@ -121,6 +125,11 @@ fun BrowserScreen(webView: WebView, onDownload: (String) -> Unit) {
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val scheme = request.url.scheme ?: return false
+                // Magnet links on torrent sites open the torrent preview (1.3.0).
+                if (scheme.equals("magnet", ignoreCase = true)) {
+                    onDownload(request.url.toString())
+                    return true
+                }
                 // Keep http(s) inside; ignore intent:// and app deep links.
                 return scheme != "http" && scheme != "https"
             }
@@ -152,7 +161,16 @@ fun BrowserScreen(webView: WebView, onDownload: (String) -> Unit) {
                 progress = newProgress / 100f
             }
         }
-        webView.setDownloadListener { url, _, _, _, _ -> onDownload(url) }
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            val isTorrent = mimeType?.startsWith("application/x-bittorrent") == true ||
+                url.substringBefore('?').endsWith(".torrent", ignoreCase = true) ||
+                contentDisposition?.contains(".torrent", ignoreCase = true) == true
+            when {
+                isTorrent && (url.startsWith("http://") || url.startsWith("https://")) -> onTorrentFile(url, userAgent)
+                // blob: / data: links cannot be fetched by yt-dlp.
+                url.startsWith("http://") || url.startsWith("https://") -> onDownload(url)
+            }
+        }
         onDispose { }
     }
 

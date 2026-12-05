@@ -8,7 +8,27 @@ Vimeo, or any other site yt-dlp supports — pick a quality, and download it.
 No site list is hardcoded: every URL goes straight to yt-dlp, so new sites
 work as soon as yt-dlp supports them.
 
-## Features (v1.2.0)
+## Features (v1.3.0)
+
+**Torrents (new in 1.3.0)**
+- Paste a **magnet link** in the main box, copy one (clipboard detection), tap
+  one in any app or in the built-in browser, or open / share a **.torrent file**
+  (Open with D_DL, or "Open a .torrent file" on the Downloads tab)
+- Before anything downloads you see the torrent's name, total size and
+  **file list with checkboxes** — download only the files you want
+- Torrents run in the same queue and foreground service as every other
+  download: progress, ↓/↑ speed, peers/seeds, ETA, pause / resume, remove
+  (delete the files or keep the ones already finished), per-download
+  notification with Pause / Cancel
+- Resume data is saved, so unfinished torrents survive an app restart (they
+  come back paused, like the rest of the queue, and continue without starting over)
+- Finished files are saved to the same download folder (or the folder you
+  picked) and appear in the **Library**, ready to play in the built-in player;
+  non-media files open with another app
+- Settings → Torrents: max download / upload speed, **seed after download**
+  (off by default: a torrent stops as soon as it is done), **Wi‑Fi only**, DHT
+- Engine: **libtorrent4j 2.1.0-39** (libtorrent 2.1, `org.libtorrent4j` on Maven Central)
+
 
 **Download**
 - Paste a link, share one from any app (D_DL appears in the share sheet), or
@@ -124,16 +144,22 @@ Local signed builds: pass the keystore with Gradle properties (never commit it):
 
 - Package: `com.amyrmo.ddl`
 - Kotlin + Jetpack Compose (Material 3), minSdk 26, targetSdk 36
-- Room (queue + library, with a real v1→v2 migration), SharedPreferences
+- Room (queue + library + torrents, with real v1→v2→v3 migrations), SharedPreferences
   (settings), Coil 3 + OkHttp (thumbnails), Media3 (player), Navigation Compose
 - License: Apache-2.0
 
 ## Known limitations
 
+- Torrents download into the app's private storage and are copied into the
+  download folder when they finish (MediaStore / SAF need a copy), so a
+  finished torrent briefly needs its size twice in free space.
+- A torrent that is seeding is not resumed after an app restart (its files
+  are already in the Library). Android 15 limits background data transfers
+  to about 6 hours a day; D_DL then pauses the queue.
+
 - YouTube changes often: if a site stops working, use Settings → Update yt-dlp
   (try the nightly channel). Some YouTube formats need a JS runtime; the
   library bundles QuickJS for this.
-- Cancelling an info fetch leaves the yt-dlp process to finish in the background.
 - No in-app update check for D_DL itself yet.
 
 ---
@@ -149,7 +175,17 @@ Local signed builds: pass the keystore with Gradle properties (never commit it):
 yt-dlp می‌رسند، پس سایت‌های جدید به‌محض اینکه yt-dlp پشتیبانی‌شان کند کار
 می‌کنند.
 
-### امکانات (نسخه ۱٫۲٫۰)
+### امکانات (نسخه ۱٫۳٫۰)
+
+**تورنت (جدید در ۱٫۳٫۰)**
+- **لینک مگنت** را در کادر اصلی بچسبانید، کپی کنید (تشخیص کلیپ‌بورد)، در هر برنامه یا مرورگر داخلی رویش بزنید، یا **فایل ‎.torrent** را باز / به اشتراک بگذارید («باز کردن با D_DL» یا دکمه «باز کردن فایل ‎.torrent» در زبانه دانلودها)
+- پیش از شروع دانلود، نام، حجم کل و **فهرست فایل‌ها با چک‌باکس** نمایش داده می‌شود — فقط فایل‌های دلخواه را دانلود کنید
+- تورنت‌ها در همان صف و سرویس پیش‌زمینه دانلودهای دیگر اجرا می‌شوند: درصد، سرعت ↓/↑، همتا/سید، زمان باقی‌مانده، توقف / ادامه، حذف (پاک کردن فایل‌ها یا نگه‌داشتن فایل‌های کامل)، اعلان هر دانلود با دکمه توقف / لغو
+- اطلاعات ادامه (resume data) ذخیره می‌شود، پس تورنت‌های ناتمام پس از بستن برنامه باقی می‌مانند (مثل بقیه صف، متوقف برمی‌گردند و از همان‌جا ادامه می‌دهند)
+- فایل‌های کامل در همان پوشه دانلود (یا پوشه انتخابی شما) ذخیره می‌شوند و در **کتابخانه** با پخش‌کننده داخلی پخش می‌شوند؛ فایل‌های غیررسانه‌ای با برنامه دیگر باز می‌شوند
+- تنظیمات ← تورنت: حداکثر سرعت دانلود / آپلود، **سید بعد از دانلود** (پیش‌فرض خاموش: تورنت به محض تمام شدن متوقف می‌شود)، **فقط وای‌فای**، DHT
+- موتور: **libtorrent4j 2.1.0-39** (libtorrent 2.1)
+
 
 **دانلود**
 - چسباندن لینک، اشتراک‌گذاری از هر برنامه، یا پیشنهاد خودکار لینکِ کپی‌شده (قابل خاموش کردن)
@@ -191,6 +227,9 @@ yt-dlp می‌رسند، پس سایت‌های جدید به‌محض اینک�
   کتابخانه زنده است و جدیدترین yt-dlp را دارد.
 - توقف، پروسه yt-dlp را می‌کشد و فایل `.part` می‌ماند؛ ادامه، همان درخواست
   را دوباره اجرا می‌کند و yt-dlp از همان‌جا ادامه می‌دهد.
+- تورنت‌ها با **libtorrent4j** (libtorrent 2.1) در حافظه خصوصی برنامه دانلود
+  و پس از پایان در پوشه دانلود کپی می‌شوند؛ بنابراین تورنتِ تمام‌شده برای
+  لحظه‌ای دو برابر حجمش فضای خالی لازم دارد.
 
 ### رابط کاربری
 

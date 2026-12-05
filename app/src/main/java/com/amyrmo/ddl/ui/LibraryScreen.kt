@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
@@ -65,7 +66,7 @@ fun LibraryScreen(viewModel: DownloadViewModel, onPlay: (String) -> Unit) {
 
     val shown = items.filter {
         when (filter) {
-            1 -> !it.record.isAudio
+            1 -> !it.record.isAudio && it.record.isMedia
             2 -> it.record.isAudio
             else -> true
         }
@@ -109,7 +110,8 @@ fun LibraryScreen(viewModel: DownloadViewModel, onPlay: (String) -> Unit) {
             items(shown, key = { it.record.id }) { item ->
                 LibraryRow(
                     item = item,
-                    onPlay = { onPlay(item.record.id) },
+                    // Non-media files from a torrent open with another app.
+                    onPlay = { if (item.record.isMedia) onPlay(item.record.id) else viewModel.openWith(item.record) },
                     onShare = { viewModel.share(item.record) },
                     onOpenWith = { viewModel.openWith(item.record) },
                     onDelete = { toDelete = item.record }
@@ -180,7 +182,11 @@ private fun LibraryRow(
         Thumb(
             url = record.thumbnailUrl,
             modifier = Modifier.size(64.dp),
-            placeholder = if (record.isAudio) Icons.Default.MusicNote else Icons.Default.VideoLibrary,
+            placeholder = when {
+                record.isAudio -> Icons.Default.MusicNote
+                record.isMedia -> Icons.Default.VideoLibrary
+                else -> Icons.AutoMirrored.Filled.InsertDriveFile
+            },
             badge = record.durationSec.takeIf { it > 0 }?.let { formatDuration(it) }
         )
         Spacer(Modifier.width(12.dp))
@@ -188,6 +194,7 @@ private fun LibraryRow(
             Text(record.title, style = MaterialTheme.typography.titleSmall, color = DdlColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val meta = listOfNotNull(
                 ltr(if (record.formatKey == "best") stringResource(R.string.quality_best) else record.formatLabel),
+                record.uploader?.takeIf { record.formatKey == DownloadRecord.FORMAT_KEY_TORRENT && it != record.title },
                 formatFileSize(record.fileSizeBytes).takeIf { it.isNotEmpty() }?.let { ltr(it) },
                 formatDate(context, record.createdAt)
             ).joinToString(" · ")
@@ -198,7 +205,11 @@ private fun LibraryRow(
         }
         if (item.available) {
             IconButton(onClick = onPlay, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Default.PlayArrow, stringResource(R.string.play), tint = DdlColors.TextPrimary)
+                if (record.isMedia) {
+                    Icon(Icons.Default.PlayArrow, stringResource(R.string.play), tint = DdlColors.TextPrimary)
+                } else {
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, stringResource(R.string.open_with), tint = DdlColors.TextPrimary)
+                }
             }
         }
         Box {
