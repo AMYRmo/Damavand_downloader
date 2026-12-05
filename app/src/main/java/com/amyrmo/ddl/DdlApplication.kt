@@ -5,7 +5,10 @@ import androidx.room.Room
 import com.amyrmo.ddl.data.DdlDatabase
 import com.amyrmo.ddl.data.DownloadManager
 import com.amyrmo.ddl.data.SettingsStore
+import com.amyrmo.ddl.data.TorrentManager
 import com.amyrmo.ddl.data.YtDlpEngine
+import com.amyrmo.ddl.service.DownloadService
+import com.amyrmo.ddl.util.LocaleHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -13,9 +16,9 @@ import kotlinx.coroutines.launch
 
 /**
  * Application holder for the app-scoped singletons: the yt-dlp engine, the
- * download manager, the Room history database and the settings store.
- * The engine init is slow on first launch (binary extraction), so it runs
- * once here in the background.
+ * download manager, the Room database and the settings store. The engine
+ * init is slow on first launch (binary extraction), so it runs once here in
+ * the background; everything that needs it awaits [YtDlpEngine.awaitReady].
  */
 class DdlApplication : Application() {
 
@@ -33,14 +36,28 @@ class DdlApplication : Application() {
     lateinit var database: DdlDatabase
         private set
 
+    lateinit var torrentManager: TorrentManager
+        private set
+
     override fun onCreate() {
         super.onCreate()
-        engine = YtDlpEngine(this)
-        database = Room.databaseBuilder(this, DdlDatabase::class.java, "ddl.db")
-            .fallbackToDestructiveMigration()
-            .build()
         settingsStore = SettingsStore(this)
-        downloadManager = DownloadManager(this, engine, database.historyDao())
+        engine = YtDlpEngine(this, settingsStore)
+        // A real migration: v1.0.0's fallbackToDestructiveMigration would
+        // have erased the history on this schema change.
+        database = Room.databaseBuilder(this, DdlDatabase::class.java, "ddl.db")
+            .addMigrations(DdlDatabase.MIGRATION_1_2, DdlDatabase.MIGRATION_2_3)
+            .build()
+        downloadManager = DownloadManager(this, engine, database.historyDao(), settingsStore)
+        torrentManager = TorrentManager(this, database.torrentDao(), database.historyDao(), settingsStore, downloadManager)
+        downloadManager.torrents = torrentManager
+        DownloadService.createChannels(this)
+        appScope.launch { settingsStore.migrateFromDataStore() }
         appScope.launch { engine.init() }
+        appScope.launch {
+            downloadManager.finished.collect {
+                DownloadService.notifyFinished(LocaleHelper.wrap(this@DdlApplication), it.id, it.title, it.success)
+            }
+        }
     }
 }
