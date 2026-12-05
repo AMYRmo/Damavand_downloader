@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amyrmo.ddl.R
 import com.amyrmo.ddl.data.EngineState
+import com.amyrmo.ddl.data.SettingsStore
 import com.amyrmo.ddl.model.ActiveDownload
 import com.amyrmo.ddl.model.DownloadStatus
 import com.amyrmo.ddl.model.FetchResult
@@ -229,14 +230,14 @@ private fun GlassDownloadCard(uiState: HomeUiState, engineState: EngineState, vi
                 spotColor = DdlColors.AccentRed.copy(alpha = 0.08f)
             )
             .clip(RoundedCornerShape(24.dp))
-            .background(DdlColors.GlassFill.copy(alpha = 0.07f))
-            .border(1.dp, DdlColors.GlassHighlight.copy(alpha = 0.10f), RoundedCornerShape(24.dp))
+            .background(DdlColors.GlassFill.copy(alpha = DdlColors.palette.glassFillAlpha))
+            .border(1.dp, DdlColors.GlassHighlight.copy(alpha = DdlColors.palette.glassBorderAlpha), RoundedCornerShape(24.dp))
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(DdlColors.GlassHighlight.copy(alpha = 0.16f))
+                .background(DdlColors.GlassHighlight.copy(alpha = DdlColors.palette.glassEdgeAlpha))
         )
         Column(
             modifier = Modifier
@@ -305,6 +306,7 @@ private fun GlassDownloadCard(uiState: HomeUiState, engineState: EngineState, vi
                             heights = r.details.heights,
                             sizes = r.details.sizeByHeight,
                             audioSize = r.details.audioSize,
+                            durationSec = r.details.durationSec,
                             onSelectFormat = viewModel::selectFormat,
                             onAudioOnlyChange = viewModel::setAudioOnly
                         )
@@ -315,9 +317,12 @@ private fun GlassDownloadCard(uiState: HomeUiState, engineState: EngineState, vi
                         QualityPicker(
                             selected = uiState.selectedFormat,
                             audioOnly = uiState.audioOnly,
-                            heights = listOf(2160, 1440, 1080, 720, 480, 360),
+                            // One preset for the whole batch (yt-dlp falls back
+                            // to the nearest lower quality per video).
+                            heights = PLAYLIST_HEIGHTS,
                             sizes = emptyMap(),
                             audioSize = null,
+                            durationSec = 0,
                             onSelectFormat = viewModel::selectFormat,
                             onAudioOnlyChange = viewModel::setAudioOnly
                         )
@@ -458,6 +463,7 @@ private fun QualityPicker(
     heights: List<Int>,
     sizes: Map<Int, Long>,
     audioSize: Long?,
+    durationSec: Int,
     onSelectFormat: (FormatChoice) -> Unit,
     onAudioOnlyChange: (Boolean) -> Unit
 ) {
@@ -472,7 +478,8 @@ private fun QualityPicker(
                 )
                 // Only the heights this video really has (v1.0.0 always
                 // offered 2160p..360p, even for a 480p clip).
-                for (h in heights.filter { it >= 144 }.distinct().take(8)) {
+                // Up to 8K (4320p) when the video has it.
+                for (h in heights.filter { it >= 144 }.distinct()) {
                     val size = sizes[h]?.let { formatFileSize(it) }
                     DdlChip(
                         text = if (size.isNullOrEmpty()) "${h}p" else ltr("${h}p · $size"),
@@ -492,20 +499,33 @@ private fun QualityPicker(
             Switch(checked = audioOnly, onCheckedChange = onAudioOnlyChange, colors = ddlSwitchColors())
         }
         if (audioOnly) {
+            val audio = selected as? FormatChoice.Audio ?: FormatChoice.Audio("mp3")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (audioFormat in listOf("mp3", "m4a")) {
-                    val option = FormatChoice.Audio(audioFormat)
-                    val size = audioSize?.let { formatFileSize(it) }
                     DdlChip(
-                        text = if (size.isNullOrEmpty()) audioFormat.uppercase() else ltr("${audioFormat.uppercase()} · ~$size"),
-                        selected = selected == option,
-                        onClick = { onSelectFormat(option) }
+                        text = audioFormat.uppercase(),
+                        selected = audio.audioFormat == audioFormat,
+                        onClick = { onSelectFormat(audio.copy(audioFormat = audioFormat)) }
+                    )
+                }
+            }
+            Text(stringResource(R.string.audio_bitrate), style = MaterialTheme.typography.titleSmall, color = DdlColors.TextPrimary)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (kbps in SettingsStore.AUDIO_BITRATES) {
+                    // Size estimate from duration x bitrate (CBR), like Snaptube.
+                    val est = if (durationSec > 0) formatFileSize(durationSec.toLong() * kbps * 1000 / 8) else ""
+                    DdlChip(
+                        text = if (est.isEmpty()) "${kbps}k" else ltr("${kbps}k · ~$est"),
+                        selected = audio.bitrate == kbps,
+                        onClick = { onSelectFormat(audio.copy(bitrate = kbps)) }
                     )
                 }
             }
         }
     }
 }
+
+private val PLAYLIST_HEIGHTS = listOf(4320, 2160, 1440, 1080, 720, 480, 360, 240, 144)
 
 @Composable
 private fun PlaylistEntryRow(entry: PlaylistEntry, checked: Boolean, onToggle: () -> Unit) {

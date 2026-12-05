@@ -29,7 +29,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
@@ -65,22 +64,37 @@ class DownloadService : Service() {
         val app = application as DdlApplication
         // Always enter the foreground first, within the 5 s window.
         goForeground(buildNotification(app.downloadManager.activeDownloads.value))
+        val itemId = intent?.getStringExtra(EXTRA_ID)
         when (intent?.action) {
             ACTION_PAUSE_ALL -> app.downloadManager.pauseAll()
             ACTION_CANCEL_ALL -> app.downloadManager.cancelAll()
+            ACTION_PAUSE -> itemId?.let { app.downloadManager.pause(it) }
+            ACTION_CANCEL -> itemId?.let { app.downloadManager.cancel(it) }
         }
         if (!observing) {
             observing = true
             scope.launch {
-                app.downloadManager.activeDownloads.collectLatest { downloads ->
+                var lastPost = 0L
+                var lastShape = ""
+                app.downloadManager.activeDownloads.collect { downloads ->
                     val busy = downloads.any {
                         it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.QUEUED
                     }
                     if (!busy) {
+                        cancelItemNotifications(emptySet())
                         ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                         stopSelf()
                     } else {
-                        notifyProgress(buildNotification(downloads))
+                        // Progress lines arrive many times a second: post at
+                        // most ~1.5x/s, but always when an item starts/stops.
+                        val shape = downloads.joinToString { it.id + it.status + it.postProcessing }
+                        val now = System.currentTimeMillis()
+                        if (shape != lastShape || now - lastPost >= 700) {
+                            lastShape = shape
+                            lastPost = now
+                            notifyProgress(buildNotification(downloads))
+                            postItemNotifications(downloads)
+                        }
                     }
                 }
             }
@@ -98,6 +112,7 @@ class DownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        cancelItemNotifications(emptySet())
         scope.cancel()
         super.onDestroy()
     }
@@ -127,25 +142,30 @@ class DownloadService : Service() {
         }
     }
 
+    /** The download the foreground notification is about: first running, else first queued. */
+    private fun primary(downloads: List<ActiveDownload>): ActiveDownload? =
+        downloads.firstOrNull { it.status == DownloadStatus.RUNNING }
+            ?: downloads.firstOrNull { it.status == DownloadStatus.QUEUED }
+
+    /**
+     * The foreground notification shows one download with its own Pause /
+     * Cancel buttons (like Snaptube); every other running download gets its
+     * own notification ([postItemNotifications]). With more than one active
+     * download it also offers Pause all.
+     */
     private fun buildNotification(downloads: List<ActiveDownload>): Notification {
-        val running = downloads.filter { it.status == DownloadStatus.RUNNING }
-        val queued = downloads.count { it.status == DownloadStatus.QUEUED }
-        val first = running.firstOrNull()
-        val title = when {
-            running.size == 1 -> first!!.title
-            running.size > 1 -> getString(R.string.notif_downloading_count, running.size)
-            else -> getString(R.string.notif_waiting)
-        }
-        val overall = if (running.isEmpty()) 0f else running.map { it.progress }.average().toFloat()
+        val active = downloads.filter { it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.QUEUED }
+        val queued = active.count { it.status == DownloadStatus.QUEUED }
+        val first = primary(downloads)
+        val title = first?.title ?: getString(R.string.notif_waiting)
         val text = buildString {
             if (first != null) {
-                append(formatPercent(overall))
-                first.speedText?.let { append(" · ").append(it) }
-                first.etaSeconds.takeIf { it >= 0 }?.let { append(" · ").append(formatEta(it)) }
+                append(if (first.status == DownloadStatus.RUNNING) itemText(first) else getString(R.string.notif_waiting))
             }
-            if (queued > 0) {
+            val others = queued - (if (first?.status == DownloadStatus.QUEUED) 1 else 0)
+            if (others > 0) {
                 if (isNotEmpty()) append(" · ")
-                append(getString(R.string.notif_queued_count, queued))
+                append(getString(R.string.notif_queued_count, others))
             }
         }
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -158,15 +178,85 @@ class DownloadService : Service() {
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .addAction(0, getString(R.string.pause_all), serviceAction(ACTION_PAUSE_ALL, 11))
-            .addAction(0, getString(R.string.cancel_all), serviceAction(ACTION_CANCEL_ALL, 12))
-        if (first == null || first.postProcessing) {
+        if (first != null) {
+            builder.addAction(0, getString(R.string.pause), itemAction(ACTION_PAUSE, first.id))
+            builder.addAction(0, getString(R.string.cancel), itemAction(ACTION_CANCEL, first.id))
+        }
+        if (active.size > 1) {
+            builder.addAction(0, getString(R.string.pause_all), serviceAction(ACTION_PAUSE_ALL, 11))
+        }
+        if (first == null || first.status != DownloadStatus.RUNNING || first.postProcessing) {
             builder.setProgress(0, 0, true)
         } else {
-            builder.setProgress(100, (overall * 100).toInt(), false)
+            builder.setProgress(100, (first.progress * 100).toInt(), false)
         }
         return builder.build()
     }
+
+    private fun itemText(item: ActiveDownload): String =
+        if (item.postProcessing) {
+            getString(R.string.status_processing)
+        } else {
+            buildString {
+                append(formatPercent(item.progress))
+                item.speedText?.let { append(" · ").append(it) }
+                item.etaSeconds.takeIf { it >= 0 }?.let { append(" · ").append(formatEta(it)) }
+            }
+        }
+
+    private val postedItems = HashSet<Int>()
+
+    private fun itemNotificationId(id: String) = ITEM_NOTIFICATION_BASE + (id.hashCode() and 0xFFFFF)
+
+    /** One notification with Pause / Cancel per running download besides the primary one. */
+    private fun postItemNotifications(downloads: List<ActiveDownload>) {
+        val first = primary(downloads)
+        val others = downloads.filter { it.status == DownloadStatus.RUNNING && it.id != first?.id }
+        val keep = HashSet<Int>()
+        if (canNotify(this)) {
+            for (item in others) {
+                val nid = itemNotificationId(item.id)
+                keep += nid
+                val b = NotificationCompat.Builder(this, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_download)
+                    .setContentTitle(item.title)
+                    .setContentText(itemText(item))
+                    .setContentIntent(openAppIntent(this))
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .setSilent(true)
+                    .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+                    .addAction(0, getString(R.string.pause), itemAction(ACTION_PAUSE, item.id))
+                    .addAction(0, getString(R.string.cancel), itemAction(ACTION_CANCEL, item.id))
+                if (item.postProcessing) b.setProgress(0, 0, true) else b.setProgress(100, (item.progress * 100).toInt(), false)
+                try {
+                    NotificationManagerCompat.from(this).notify(nid, b.build())
+                    postedItems += nid
+                } catch (_: SecurityException) {
+                }
+            }
+        }
+        cancelItemNotifications(keep)
+    }
+
+    private fun cancelItemNotifications(keep: Set<Int>) {
+        val nm = NotificationManagerCompat.from(this)
+        val gone = postedItems.filter { it !in keep }
+        gone.forEach { nm.cancel(it) }
+        postedItems.removeAll(gone.toSet())
+    }
+
+    /** Pause / Cancel for one download (unique request code + data per item). */
+    private fun itemAction(action: String, id: String): PendingIntent =
+        PendingIntent.getService(
+            this,
+            (action + id).hashCode(),
+            Intent(this, DownloadService::class.java)
+                .setAction(action)
+                .setData(android.net.Uri.parse("ddl-item://$id"))
+                .putExtra(EXTRA_ID, id),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
     private fun serviceAction(action: String, req: Int): PendingIntent =
         PendingIntent.getService(
@@ -183,6 +273,10 @@ class DownloadService : Service() {
         const val NOTIFICATION_ID = 1001
         const val ACTION_PAUSE_ALL = "com.amyrmo.ddl.PAUSE_ALL"
         const val ACTION_CANCEL_ALL = "com.amyrmo.ddl.CANCEL_ALL"
+        const val ACTION_PAUSE = "com.amyrmo.ddl.PAUSE_ONE"
+        const val ACTION_CANCEL = "com.amyrmo.ddl.CANCEL_ONE"
+        const val EXTRA_ID = "download_id"
+        private const val ITEM_NOTIFICATION_BASE = 0x200000
 
         /** Starts the service; call from a user action while the app is visible. */
         fun start(context: Context) {

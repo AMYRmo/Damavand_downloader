@@ -21,9 +21,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +36,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
@@ -95,7 +103,7 @@ fun SearchScreen(viewModel: DownloadViewModel) {
                 SearchResultRow(
                     entry = entry,
                     onOpen = { viewModel.openUrl(entry.url) },
-                    onQuickDownload = { viewModel.quickDownload(entry) }
+                    onQuickDownload = { asAudio -> viewModel.quickDownload(entry, asAudio) }
                 )
             }
         }
@@ -103,7 +111,8 @@ fun SearchScreen(viewModel: DownloadViewModel) {
 }
 
 @Composable
-private fun SearchResultRow(entry: PlaylistEntry, onOpen: () -> Unit, onQuickDownload: () -> Unit) {
+private fun SearchResultRow(entry: PlaylistEntry, onOpen: () -> Unit, onQuickDownload: (asAudio: Boolean) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -127,8 +136,32 @@ private fun SearchResultRow(entry: PlaylistEntry, onOpen: () -> Unit, onQuickDow
                 Text(it, style = MaterialTheme.typography.bodySmall, color = DdlColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        IconButton(onClick = onQuickDownload, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Default.Download, stringResource(R.string.quick_download), tint = DdlColors.AccentRed)
+        // Quick menu (Snaptube-style): video at the default quality, audio
+        // at the default format/bitrate, or open the full quality picker.
+        Box {
+            IconButton(onClick = { menu = true }, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Default.Download, stringResource(R.string.quick_download), tint = DdlColors.AccentRed)
+            }
+            DropdownMenu(
+                expanded = menu,
+                onDismissRequest = { menu = false }
+            ) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.download_as_video), color = DdlColors.TextPrimary) },
+                    leadingIcon = { Icon(Icons.Default.Movie, null, tint = DdlColors.TextSecondary) },
+                    onClick = { menu = false; onQuickDownload(false) }
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.download_as_audio), color = DdlColors.TextPrimary) },
+                    leadingIcon = { Icon(Icons.Default.MusicNote, null, tint = DdlColors.TextSecondary) },
+                    onClick = { menu = false; onQuickDownload(true) }
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.more_options), color = DdlColors.TextPrimary) },
+                    leadingIcon = { Icon(Icons.Default.Tune, null, tint = DdlColors.TextSecondary) },
+                    onClick = { menu = false; onOpen() }
+                )
+            }
         }
     }
 }

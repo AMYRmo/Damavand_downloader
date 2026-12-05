@@ -3,6 +3,7 @@ package com.amyrmo.ddl
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -14,7 +15,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.amyrmo.ddl.ui.theme.paletteFor
+import kotlinx.coroutines.launch
 import com.amyrmo.ddl.ui.AppRoot
 import com.amyrmo.ddl.ui.DownloadViewModel
 import com.amyrmo.ddl.ui.Tab
@@ -38,6 +46,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val settings = (application as DdlApplication).settingsStore
+        // Theme before the first frame (dark by default), then follow the
+        // setting live. uiMode is in configChanges, so a system dark/light
+        // switch arrives in onConfigurationChanged instead of a recreate.
+        applyTheme(settings.theme.value)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.CREATED) {
+                settings.theme.collect { applyTheme(it) }
+            }
+        }
         requestRuntimePermissions()
         // Only on a fresh start: v1.0.0 re-handled the same share intent on
         // every rotation / recreation and fetched the link again.
@@ -53,6 +71,28 @@ class MainActivity : ComponentActivity() {
                     AppRoot(viewModel = viewModel, onLanguageChanged = { recreate() })
                 }
             }
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyTheme((application as DdlApplication).settingsStore.theme.value)
+    }
+
+    private fun applyTheme(setting: String) {
+        val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val palette = paletteFor(setting, systemDark)
+        DdlColors.palette = palette
+        val bg = palette.background.toArgb()
+        window.decorView.setBackgroundColor(bg)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = bg
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = bg
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !palette.isDark
+            isAppearanceLightNavigationBars = !palette.isDark
         }
     }
 
@@ -80,7 +120,13 @@ class MainActivity : ComponentActivity() {
                 viewModel.openUrl(url)
             }
             Intent.ACTION_VIEW -> {
-                val url = intent.dataString?.let { extractUrl(it) } ?: return
+                // Deep link: ddl://download?url=<encoded link> (or any
+                // ddl:// / http(s) link that carries a URL).
+                val data = intent.data ?: return
+                val url = runCatching { data.getQueryParameter("url") }.getOrNull()
+                    ?.let { extractUrl(it) }
+                    ?: extractUrl(data.toString().removePrefix("ddl://"))
+                    ?: return
                 viewModel.openUrl(url)
             }
             ACTION_OPEN_DOWNLOADS -> viewModel.requestTab(Tab.HOME)

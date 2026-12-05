@@ -27,28 +27,39 @@ sealed class FormatChoice {
         override val key: String = height.toString()
     }
 
-    /** Audio-only extraction (needs ffmpeg, which is bundled). */
-    data class Audio(val audioFormat: String) : FormatChoice() {
-        override val label: String = audioFormat.uppercase()
+    /**
+     * Audio-only extraction (needs ffmpeg, which is bundled) at [bitrate]
+     * kbit/s (128 / 192 / 256 / 320).
+     */
+    data class Audio(val audioFormat: String, val bitrate: Int = DEFAULT_BITRATE) : FormatChoice() {
+        override val label: String = "${audioFormat.uppercase()} ${bitrate}k"
 
         // "bestaudio" alone failed on sites that only serve muxed files
         // (many TikTok/Instagram posts): fall back to the best file and let
         // ffmpeg extract the audio from it.
         override val ytDlpFormat: String =
             if (audioFormat == "m4a") "ba[ext=m4a]/ba/b" else "ba/b"
-        override val key: String = "audio_$audioFormat"
+        override val key: String = "audio_${audioFormat}_$bitrate"
     }
 
     val isAudioOnly: Boolean
         get() = this is Audio
 
     companion object {
+        const val DEFAULT_BITRATE = 192
+
         /** Parses a stored key (or a v1.0.0 label such as "1080p" / "MP3"). */
         fun fromKey(key: String?): FormatChoice {
             val k = key?.trim().orEmpty()
             return when {
                 k.isEmpty() || k.equals("best", true) -> Best()
-                k.startsWith("audio_") -> Audio(k.removePrefix("audio_").ifBlank { "mp3" })
+                k.startsWith("audio_") -> {
+                    // "audio_mp3_192" (1.2.0+) or "audio_mp3" (1.1.0).
+                    val parts = k.removePrefix("audio_").split('_')
+                    val fmt = parts.getOrNull(0)?.lowercase()?.takeIf { it == "mp3" || it == "m4a" } ?: "mp3"
+                    val br = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it in 64..512 } ?: DEFAULT_BITRATE
+                    Audio(fmt, br)
+                }
                 k.equals("mp3", true) || k.equals("m4a", true) -> Audio(k.lowercase())
                 k.removeSuffix("p").toIntOrNull() != null -> VideoHeight(k.removeSuffix("p").toInt())
                 else -> Best()

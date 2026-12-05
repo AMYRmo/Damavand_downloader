@@ -79,7 +79,9 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
 
     private val _uiState = MutableStateFlow(
         HomeUiState(
-            selectedFormat = settings.defaultQuality.value,
+            selectedFormat = settings.defaultQuality.value.let {
+                if (it is FormatChoice.Audio) it.copy(bitrate = settings.audioBitrate.value) else it
+            },
             audioOnly = settings.audioOnlyDefault.value || settings.defaultQuality.value is FormatChoice.Audio
         )
     )
@@ -216,7 +218,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                     val defaults = settings.defaultQuality.value
                     val audio = settings.audioOnlyDefault.value || defaults is FormatChoice.Audio
                     var format = if (audio) {
-                        (defaults as? FormatChoice.Audio) ?: FormatChoice.Audio("mp3")
+                        defaultAudio()
                     } else {
                         defaults
                     }
@@ -254,7 +256,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
     fun setAudioOnly(enabled: Boolean) {
         _uiState.update { state ->
             val format = when {
-                enabled -> (settings.defaultQuality.value as? FormatChoice.Audio) ?: FormatChoice.Audio("mp3")
+                enabled -> defaultAudio((state.selectedFormat as? FormatChoice.Audio)?.audioFormat)
                 state.selectedFormat is FormatChoice.Audio ->
                     settings.defaultQuality.value.takeUnless { it is FormatChoice.Audio } ?: FormatChoice.Best()
                 else -> state.selectedFormat
@@ -294,13 +296,23 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(fetchState = FetchState.Idle, urlText = "", selectedEntries = emptySet()) }
     }
 
-    /** One-tap download from a search result with the default quality. */
-    fun quickDownload(entry: PlaylistEntry) {
-        val format = if (settings.audioOnlyDefault.value && settings.defaultQuality.value !is FormatChoice.Audio) {
-            FormatChoice.Audio("mp3")
-        } else {
-            settings.defaultQuality.value
-        }
+    /** The default audio choice: the format from Settings (MP3 if none) at the Settings bitrate. */
+    fun defaultAudio(format: String? = null): FormatChoice.Audio = FormatChoice.Audio(
+        format ?: (settings.defaultQuality.value as? FormatChoice.Audio)?.audioFormat ?: "mp3",
+        settings.audioBitrate.value
+    )
+
+    /** The default video choice (Best when the default quality is an audio one). */
+    fun defaultVideo(): FormatChoice =
+        settings.defaultQuality.value.takeUnless { it is FormatChoice.Audio } ?: FormatChoice.Best()
+
+    /**
+     * One-tap download from a search result: [asAudio] null uses the
+     * defaults, true / false forces audio / video (the quick menu).
+     */
+    fun quickDownload(entry: PlaylistEntry, asAudio: Boolean? = null) {
+        val audio = asAudio ?: (settings.audioOnlyDefault.value || settings.defaultQuality.value is FormatChoice.Audio)
+        val format = if (audio) defaultAudio() else defaultVideo()
         manager.enqueueEntries(listOf(entry), format)
         DownloadService.start(getApplication())
         _messages.tryEmit("queued")

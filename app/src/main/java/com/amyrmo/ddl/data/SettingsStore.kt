@@ -37,7 +37,7 @@ class SettingsStore(private val context: Context) {
     private val _audioOnlyDefault = bool(K_AUDIO_ONLY, false)
     val audioOnlyDefault: StateFlow<Boolean> = _audioOnlyDefault.asStateFlow()
 
-    private val _maxConcurrent = int(K_MAX_CONCURRENT, 2)
+    private val _maxConcurrent = MutableStateFlow(prefs.getInt(K_MAX_CONCURRENT, 2).coerceIn(1, MAX_CONCURRENT))
     val maxConcurrent: StateFlow<Int> = _maxConcurrent.asStateFlow()
 
     private val _subtitles = bool(K_SUBTITLES, false)
@@ -82,6 +82,18 @@ class SettingsStore(private val context: Context) {
     private val _nightlyYtDlp = bool(K_NIGHTLY, false)
     val nightlyYtDlp: StateFlow<Boolean> = _nightlyYtDlp.asStateFlow()
 
+    /** "dark" (default, the D_DL look), "light" or "system". */
+    private val _theme = str(K_THEME, "dark")
+    val theme: StateFlow<String> = _theme.asStateFlow()
+
+    /** MP3 / M4A bitrate in kbit/s: 128, 192, 256 or 320. */
+    private val _audioBitrate = int(K_AUDIO_BITRATE, 192)
+    val audioBitrate: StateFlow<Int> = _audioBitrate.asStateFlow()
+
+    /** Prefer H.264 (AVC) video so files play on every phone/TV. */
+    private val _preferH264 = bool(K_PREFER_H264, true)
+    val preferH264: StateFlow<Boolean> = _preferH264.asStateFlow()
+
     fun setDefaultQuality(choice: FormatChoice) {
         prefs.edit().putString(K_QUALITY, choice.key).apply()
         _defaultQuality.value = choice
@@ -89,7 +101,7 @@ class SettingsStore(private val context: Context) {
 
     fun setAudioOnlyDefault(v: Boolean) = putBool(K_AUDIO_ONLY, v, _audioOnlyDefault)
     fun setMaxConcurrent(v: Int) {
-        val n = v.coerceIn(1, 4)
+        val n = v.coerceIn(1, MAX_CONCURRENT)
         prefs.edit().putInt(K_MAX_CONCURRENT, n).apply()
         _maxConcurrent.value = n
     }
@@ -114,6 +126,13 @@ class SettingsStore(private val context: Context) {
         _language.value = v
     }
     fun setNightlyYtDlp(v: Boolean) = putBool(K_NIGHTLY, v, _nightlyYtDlp)
+    fun setTheme(v: String) = putStr(K_THEME, if (v in THEMES) v else "dark", _theme)
+    fun setAudioBitrate(v: Int) {
+        val b = if (v in AUDIO_BITRATES) v else 192
+        prefs.edit().putInt(K_AUDIO_BITRATE, b).apply()
+        _audioBitrate.value = b
+    }
+    fun setPreferH264(v: Boolean) = putBool(K_PREFER_H264, v, _preferH264)
 
     private fun putBool(key: String, v: Boolean, flow: MutableStateFlow<Boolean>) {
         prefs.edit().putBoolean(key, v).apply()
@@ -142,6 +161,9 @@ class SettingsStore(private val context: Context) {
         const val PREFS_NAME = "ddl_prefs"
         const val DEFAULT_FOLDER = "D_DL"
         const val K_LANGUAGE = "language"
+        const val MAX_CONCURRENT = 5
+        val THEMES = listOf("dark", "light", "system")
+        val AUDIO_BITRATES = listOf(128, 192, 256, 320)
 
         private const val K_QUALITY = "default_quality"
         private const val K_AUDIO_ONLY = "audio_only_default"
@@ -158,6 +180,9 @@ class SettingsStore(private val context: Context) {
         private const val K_TREE_URI = "tree_uri"
         private const val K_CLIPBOARD = "clipboard_detect"
         private const val K_NIGHTLY = "nightly_ytdlp"
+        private const val K_THEME = "theme"
+        private const val K_AUDIO_BITRATE = "audio_bitrate"
+        private const val K_PREFER_H264 = "prefer_h264"
         private const val K_MIGRATED = "migrated_from_datastore"
 
         fun sanitizeFolder(v: String): String =

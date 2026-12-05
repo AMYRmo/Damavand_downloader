@@ -150,4 +150,16 @@
     <string name="notif_failed_title">دانلود ناموفق بود</string>
     <string name="pause_all">توقف همه</string>
     <string name="cancel_all">لغو همه</string>
+    <!-- 1.2.0 -->
+    <string name="settings_theme">پوسته</string>
+    <string name="theme_dark">تیره</string>
+    <string name="theme_light">روشن</string>
+    <string name="theme_system">پیش‌فرض سیستم</string>
+    <string name="audio_bitrate">بیت‌ریت صدا</string>
+    <string name="audio_bitrate_hint">بیت‌ریت دانلودهای MP3 / M4A.</string>
+    <string name="prefer_h264">ترجیح ویدیوی H.264</string>
+    <string name="prefer_h264_hint">سازگارترین کدک (روی همهٔ گوشی‌ها و تلویزیون‌ها پخش می‌شود). بالاتر از 1080p بهترین کدک موجود استفاده می‌شود.</string>
+    <string name="download_as_video">دانلود ویدیو</string>
+    <string name="download_as_audio">دانلود صدا</string>
+    <string name="more_options">گزینه‌های بیشتر (کیفیت)…</string>
 </resources>

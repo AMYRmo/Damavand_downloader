@@ -56,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
@@ -98,7 +99,7 @@ fun createBrowserWebView(context: Context): WebView = WebView(context).apply {
     settings.displayZoomControls = false
     CookieManager.getInstance().setAcceptCookie(true)
     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-    setBackgroundColor(android.graphics.Color.BLACK)
+    setBackgroundColor(DdlColors.Background.toArgb())
 }
 
 /**

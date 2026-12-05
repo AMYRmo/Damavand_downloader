@@ -285,12 +285,17 @@ class YtDlpEngine(
         if (format is FormatChoice.Audio) {
             req.addOption("-x")
             req.addOption("--audio-format", format.audioFormat)
-            req.addOption("--audio-quality", "0")
+            // Fixed bitrate chosen by the user (128/192/256/320k); 1.1.0
+            // always used VBR "0" with no choice.
+            req.addOption("--audio-quality", "${format.bitrate}K")
         } else {
             // Prefer MP4/M4A streams so the merged file plays everywhere, and
             // merge into MP4 when the codecs allow it (MKV otherwise). v1.0.0
             // left merged YouTube downloads as WebM/MKV with no preference.
-            req.addOption("-S", "res,ext:mp4:m4a")
+            // With "Prefer H.264" on, AVC wins over VP9/AV1 at the same
+            // resolution (plays on every phone and TV); above 1080p YouTube
+            // has no AVC, so the resolution still comes first.
+            req.addOption("-S", if (settings.preferH264.value) "res,vcodec:h264,ext:mp4:m4a,acodec:aac" else "res,ext:mp4:m4a")
             req.addOption("--merge-output-format", "mp4/mkv")
             if (settings.subtitles.value) {
                 req.addOption("--write-subs")

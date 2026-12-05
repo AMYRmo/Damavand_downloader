@@ -8,27 +8,34 @@ Vimeo, or any other site yt-dlp supports — pick a quality, and download it.
 No site list is hardcoded: every URL goes straight to yt-dlp, so new sites
 work as soon as yt-dlp supports them.
 
-## Features (v1.1.0)
+## Features (v1.2.0)
 
 **Download**
 - Paste a link, share one from any app (D_DL appears in the share sheet), or
   let D_DL offer a link you just copied (clipboard detection, can be turned off)
 - Fetches title, thumbnail, uploader, duration and the qualities the video
   really has, with approximate sizes
-- Quality picker: Best or any available height (2160p … 144p), audio-only MP3 / M4A
+- Quality picker: Best or any available height (up to 4320p / 8K … 144p) with
+  approximate sizes; audio-only MP3 / M4A at 128 / 192 / 256 / 320 kbit/s with
+  a size estimate per bitrate
+- Prefers H.264 video by default (plays on every phone and TV; can be turned
+  off in Settings to allow VP9 / AV1 at the same resolution)
 - Video + audio are merged by ffmpeg into MP4 when possible (MKV otherwise)
 - **Playlists and channels**: pick the videos you want (select all / none) and
-  download them in one batch
-- **Download queue** with a concurrency limit (1–4 at a time, Settings),
+  download them in one batch with one quality preset (4320p … 144p) or as an
+  MP3 / M4A batch at the chosen bitrate
+- **Download queue** with a concurrency limit (1–5 at a time, Settings),
   live progress %, speed and ETA, merge/convert step shown
 - Pause / resume (real resume from the partial file), cancel, retry; the queue
   survives the app being closed (restored paused)
-- Foreground notification with Pause all / Cancel all, plus a "download
-  finished / failed" notification
+- Notifications with **Pause / Cancel buttons for each download** (Pause all
+  when several run), plus a "download finished / failed" notification
+- Deep link: `ddl://download?url=<encoded link>` opens a link in D_DL
 
 **Find**
 - **In-app YouTube search** (yt-dlp `ytsearch20:`): tap a result to choose the
-  quality, or the red button for a one-tap download with the default quality.
+  quality, or the red button for a quick menu: download as video (default
+  quality), download as audio (default format and bitrate), or more options.
   Typing words (not a link) into the main box searches too
 - **Built-in browser** with quick links (YouTube, Instagram, TikTok, X,
   Facebook, SoundCloud, Aparat, Vimeo, Twitch, Reddit, Dailymotion, Google)
@@ -42,10 +49,11 @@ work as soon as yt-dlp supports them.
 - Share, open with another app, delete the file or just remove it from the list
 
 **Settings**
+- Theme: Dark (default) / Light / System
 - Language: فارسی / English / phone language (Persian calendar dates in Persian)
 - Download folder: any sub-folder of `Download/` (default `Download/D_DL`) or any
   folder you pick
-- Default quality, audio-only default, downloads at the same time
+- Default quality, audio-only default, audio bitrate, prefer H.264, downloads at the same time (1–5)
 - Subtitles (languages, embedded), embed thumbnail, embed metadata
 - aria2c (faster multi-connection downloads), proxy, import `cookies.txt`
 - yt-dlp updater (stable or nightly channel)
@@ -75,8 +83,10 @@ behind the gear on Downloads.
 
 Clean and tidy like Damavand, built with the design skills:
 
-- Dark theme only, near-black `#0B0B0D` background, one cool-grey family
-- **Damavand Red `#E5322D` is the only accent colour** — primary action,
+- Dark theme by default (near-black `#0B0B0D` background, one cool-grey
+  family) plus an optional Light theme (Settings → Theme) with the same
+  shapes, the same glass card and the same single accent
+- **Damavand Red `#E5322D` is the only accent colour** in both themes — primary action,
   active state, progress. Nothing else is coloured.
 - Moderate Liquid Glass on the main download card only: frosted fill,
   hairline luminous top edge, faint red ambient shadow. Everything else is
@@ -125,7 +135,6 @@ Local signed builds: pass the keystore with Gradle properties (never commit it):
   library bundles QuickJS for this.
 - Cancelling an info fetch leaves the yt-dlp process to finish in the background.
 - No in-app update check for D_DL itself yet.
-- Dark theme only (by design).
 
 ---
 
@@ -140,20 +149,22 @@ Local signed builds: pass the keystore with Gradle properties (never commit it):
 yt-dlp می‌رسند، پس سایت‌های جدید به‌محض اینکه yt-dlp پشتیبانی‌شان کند کار
 می‌کنند.
 
-### امکانات (نسخه ۱٫۱٫۰)
+### امکانات (نسخه ۱٫۲٫۰)
 
 **دانلود**
 - چسباندن لینک، اشتراک‌گذاری از هر برنامه، یا پیشنهاد خودکار لینکِ کپی‌شده (قابل خاموش کردن)
 - دریافت عنوان، تصویر، آپلودکننده، مدت و کیفیت‌هایی که ویدیو واقعاً دارد، با حجم تقریبی
-- انتخاب کیفیت: بهترین یا هر کیفیت موجود (2160p تا 144p)، فقط صدا MP3 / M4A
+- انتخاب کیفیت: بهترین یا هر کیفیت موجود (تا 4320p / 8K و تا 144p) با حجم تقریبی؛ فقط صدا MP3 / M4A با بیت‌ریت ۱۲۸ / ۱۹۲ / ۲۵۶ / ۳۲۰ و حجم تخمینی هر بیت‌ریت
+- ترجیح ویدیوی H.264 به‌صورت پیش‌فرض (روی همه گوشی‌ها و تلویزیون‌ها پخش می‌شود؛ در تنظیمات قابل خاموش کردن)
 - ادغام ویدیو و صدا با ffmpeg در MP4 (در صورت امکان، وگرنه MKV)
-- **پلی‌لیست و کانال**: انتخاب ویدیوها (همه / هیچ) و دانلود دسته‌ای
-- **صف دانلود** با محدودیت هم‌زمانی (۱ تا ۴)، درصد، سرعت و زمان باقی‌مانده، نمایش مرحله ادغام/تبدیل
+- **پلی‌لیست و کانال**: انتخاب ویدیوها (همه / هیچ) و دانلود دسته‌ای با یک کیفیت ثابت (4320p تا 144p) یا به‌صورت MP3 / M4A با بیت‌ریت انتخابی
+- **صف دانلود** با محدودیت هم‌زمانی (۱ تا ۵)، درصد، سرعت و زمان باقی‌مانده، نمایش مرحله ادغام/تبدیل
 - توقف / ادامه واقعی، لغو، تلاش دوباره؛ صف پس از بستن برنامه حفظ می‌شود
-- اعلان پیش‌زمینه با «توقف همه / لغو همه» و اعلان پایان یا شکست دانلود
+- اعلان با **دکمه توقف / لغو برای هر دانلود** («توقف همه» وقتی چند دانلود هم‌زمان است) و اعلان پایان یا شکست دانلود
+- لینک عمیق: `ddl://download?url=<لینک کدشده>` لینک را در D_DL باز می‌کند
 
 **پیدا کردن**
-- **جستجوی یوتیوب داخل برنامه** (`ytsearch20:`)؛ برای انتخاب کیفیت روی نتیجه بزنید یا دکمه قرمز برای دانلود فوری. نوشتن کلمه (نه لینک) در کادر اصلی هم جستجو می‌کند
+- **جستجوی یوتیوب داخل برنامه** (`ytsearch20:`)؛ برای انتخاب کیفیت روی نتیجه بزنید یا دکمه قرمز برای منوی سریع: دانلود ویدیو، دانلود صدا یا گزینه‌های بیشتر. نوشتن کلمه (نه لینک) در کادر اصلی هم جستجو می‌کند
 - **مرورگر داخلی** با دسترسی سریع (یوتیوب، اینستاگرام، تیک‌تاک، ایکس، فیسبوک، ساندکلاود، آپارات، ویمئو، توییچ، ردیت، دیلی‌موشن، گوگل) و **دکمه شناور دانلود**؛ با ورود به سایت در مرورگر، دانلود از همان حساب انجام می‌شود
 
 **کتابخانه و پخش‌کننده**
@@ -162,9 +173,10 @@ yt-dlp می‌رسند، پس سایت‌های جدید به‌محض اینک�
 - اشتراک‌گذاری، باز کردن با برنامه دیگر، حذف فایل یا فقط حذف از فهرست
 
 **تنظیمات**
+- پوسته: تیره (پیش‌فرض) / روشن / سیستم
 - زبان: فارسی / English / زبان گوشی (تاریخ شمسی در حالت فارسی)
 - پوشه دانلود: هر زیرپوشه از `Download/` (پیش‌فرض `Download/D_DL`) یا هر پوشه دلخواه
-- کیفیت پیش‌فرض، فقط صدا، تعداد دانلود هم‌زمان
+- کیفیت پیش‌فرض، فقط صدا، بیت‌ریت صدا، ترجیح H.264، تعداد دانلود هم‌زمان (۱ تا ۵)
 - زیرنویس (زبان‌ها، داخل ویدیو)، افزودن کاور و اطلاعات فایل
 - aria2c (دانلود چنداتصالی سریع‌تر)، پراکسی، وارد کردن `cookies.txt`
 - به‌روزرسانی yt-dlp (کانال پایدار یا شبانه)
@@ -182,7 +194,7 @@ yt-dlp می‌رسند، پس سایت‌های جدید به‌محض اینک�
 
 ### رابط کاربری
 
-تمیز و مرتب مثل دماوند: تم تیره، قرمز دماوند `#E5322D` تنها رنگ تأکیدی،
+تمیز و مرتب مثل دماوند: تم تیره (پیش‌فرض) و تم روشن اختیاری با همان شکل‌ها، قرمز دماوند `#E5322D` تنها رنگ تأکیدی،
 شیشه مایع (Liquid Glass) فقط روی کارت اصلی دانلود، چهار زبانه در نوار پایین
 (دانلودها، جستجو، مرورگر، کتابخانه)، تنظیمات پشت آیکون چرخ‌دنده.
 

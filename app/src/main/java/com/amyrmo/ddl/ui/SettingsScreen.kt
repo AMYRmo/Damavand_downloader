@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amyrmo.ddl.BuildConfig
 import com.amyrmo.ddl.R
+import com.amyrmo.ddl.data.SettingsStore
 import com.amyrmo.ddl.model.FormatChoice
 import com.amyrmo.ddl.ui.theme.DdlColors
 import com.amyrmo.ddl.util.ltr
@@ -86,6 +87,9 @@ fun SettingsScreen(
     val browserCookies by s.useBrowserCookies.collectAsStateWithLifecycle()
     val cookiesImported by s.cookiesImported.collectAsStateWithLifecycle()
     val nightly by s.nightlyYtDlp.collectAsStateWithLifecycle()
+    val theme by s.theme.collectAsStateWithLifecycle()
+    val audioBitrate by s.audioBitrate.collectAsStateWithLifecycle()
+    val preferH264 by s.preferH264.collectAsStateWithLifecycle()
     val version by viewModel.ytDlpVersion.collectAsStateWithLifecycle()
 
     val scope = rememberCoroutineScope()
@@ -128,6 +132,18 @@ fun SettingsScreen(
             }
         }
 
+        SettingsSection(title = stringResource(R.string.settings_theme)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((key, label) in listOf(
+                    "dark" to stringResource(R.string.theme_dark),
+                    "light" to stringResource(R.string.theme_light),
+                    "system" to stringResource(R.string.theme_system)
+                )) {
+                    DdlChip(label, theme == key) { s.setTheme(key) }
+                }
+            }
+        }
+
         SettingsSection(title = stringResource(R.string.settings_downloads)) {
             SettingsRow(
                 title = stringResource(R.string.download_folder),
@@ -158,9 +174,17 @@ fun SettingsScreen(
             QualityDropdown(selected = defaultQuality, onSelect = s::setDefaultQuality)
             SwitchRow(stringResource(R.string.audio_only), stringResource(R.string.audio_only_hint), audioOnlyDefault, s::setAudioOnlyDefault)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.audio_bitrate), style = MaterialTheme.typography.bodyMedium, color = DdlColors.TextPrimary)
+                Text(stringResource(R.string.audio_bitrate_hint), style = MaterialTheme.typography.bodySmall, color = DdlColors.TextSecondary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (b in SettingsStore.AUDIO_BITRATES) DdlChip(ltr("${b}k"), audioBitrate == b) { s.setAudioBitrate(b) }
+                }
+            }
+            SwitchRow(stringResource(R.string.prefer_h264), stringResource(R.string.prefer_h264_hint), preferH264, s::setPreferH264)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.max_concurrent), style = MaterialTheme.typography.bodyMedium, color = DdlColors.TextPrimary)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (n in 1..4) DdlChip(n.toString(), maxConcurrent == n) { s.setMaxConcurrent(n) }
+                    for (n in 1..SettingsStore.MAX_CONCURRENT) DdlChip(n.toString(), maxConcurrent == n) { s.setMaxConcurrent(n) }
                 }
             }
             SwitchRow(stringResource(R.string.clipboard_detect), stringResource(R.string.clipboard_detect_hint), clipboard, s::setClipboardDetect)
@@ -372,12 +396,15 @@ private fun QualityDropdown(selected: FormatChoice, onSelect: (FormatChoice) -> 
     var expanded by remember { mutableStateOf(false) }
     val options: List<FormatChoice> = listOf(
         FormatChoice.Best(),
+        FormatChoice.VideoHeight(4320),
         FormatChoice.VideoHeight(2160),
         FormatChoice.VideoHeight(1440),
         FormatChoice.VideoHeight(1080),
         FormatChoice.VideoHeight(720),
         FormatChoice.VideoHeight(480),
         FormatChoice.VideoHeight(360),
+        FormatChoice.VideoHeight(240),
+        FormatChoice.VideoHeight(144),
         FormatChoice.Audio("mp3"),
         FormatChoice.Audio("m4a")
     )
