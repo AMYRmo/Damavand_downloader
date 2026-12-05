@@ -11,6 +11,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import android.widget.Toast
+import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
 import com.amyrmo.ddl.R
@@ -90,6 +91,7 @@ object MediaPublisher {
     fun cleanSegment(s: String): String =
         s.replace(Regex("""[\\/:*?"<>|\u0000-\u001f]"""), "_").trim().trim('.').take(120)
 
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun publishToMediaStore(context: Context, file: File, folderName: String, keepSource: Boolean): PublishedFile {
         val resolver = context.contentResolver
         val mime = mimeFor(file.name)

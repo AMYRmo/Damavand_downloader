@@ -297,6 +297,9 @@ class TorrentManager(
             try {
                 val th = handles[id]?.takeIf { it.isValid }
                 if (th != null) {
+                    // Retry after a libtorrent error (disk full, file error):
+                    // the error state must be cleared or resume() does nothing.
+                    runCatching { th.swig().clear_error() }
                     th.unsetFlags(TorrentFlags.AUTO_MANAGED)
                     th.resume()
                 } else {
