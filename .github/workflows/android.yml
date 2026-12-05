@@ -1,9 +1,15 @@
-# D_DL — build debug + release APKs and publish them as a draft release.
+# D_DL — build debug + release APKs; on main, publish them as a draft release.
 name: D_DL
 
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
+    paths-ignore:
+      - '**/*.md'
+  # Pull requests into main get a build check (no release is published).
+  pull_request:
     branches:
       - main
     paths-ignore:
@@ -31,9 +37,27 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v5
 
+      # Optional release signing: when the four repo secrets exist, the
+      # keystore is decoded outside the workspace and Gradle signs the
+      # release APKs (stable signature -> updates install in place).
+      # Without them the release APKs stay unsigned, as before.
+      - name: Prepare release keystore (if secrets exist)
+        if: github.event_name != 'pull_request'
+        env:
+          KEYSTORE_B64: ${{ secrets.APP_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/ddl-release.jks"
+            echo "DDL_KEYSTORE_FILE=$RUNNER_TEMP/ddl-release.jks" >> "$GITHUB_ENV"
+          fi
+
       # Files pushed through the GitHub Contents API lose the executable
       # bit, so gradlew must be chmodded before it can run.
       - name: Build debug and release APKs
+        env:
+          DDL_KEYSTORE_PASSWORD: ${{ secrets.APP_KEYSTORE_PASSWORD }}
+          DDL_KEY_ALIAS: ${{ secrets.APP_KEYSTORE_ALIAS }}
+          DDL_KEY_PASSWORD: ${{ secrets.APP_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon -x lint
@@ -44,18 +68,17 @@ jobs:
       #
       # DRAFT MODE: the release is created as a DRAFT until Amir says to
       # publish; flip by removing --draft from the gh release create line.
-      #
-      # The release APKs are UNSIGNED for now: no keystore secrets exist
-      # for this repo yet. Add APP_KEYSTORE_BASE64 / APP_KEYSTORE_PASSWORD
-      # / APP_KEYSTORE_ALIAS / APP_KEY_PASSWORD as repo secrets and wire
-      # apksigner in here to get a stable signature for in-place updates.
       - name: Publish the APKs as a draft release
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VER=$(grep '^ddl.versionName=' gradle.properties | cut -d= -f2)
           gh release view "v$VER" >/dev/null 2>&1 || gh release create "v$VER" --draft --title "D_DL $VER" --notes "D_DL $VER — downloader app with the yt-dlp engine. arm64-v8a for most phones, armeabi-v7a for older 32-bit phones, universal for any device."
           for ABI in arm64-v8a armeabi-v7a universal; do
-            gh release upload "v$VER" "app/build/outputs/apk/release/app-$ABI-release-unsigned.apk" --clobber
+            SIGNED="app/build/outputs/apk/release/app-$ABI-release.apk"
+            UNSIGNED="app/build/outputs/apk/release/app-$ABI-release-unsigned.apk"
+            if [ -f "$SIGNED" ]; then F="$SIGNED"; else F="$UNSIGNED"; fi
+            gh release upload "v$VER" "$F" --clobber
           done
           gh release upload "v$VER" "app/build/outputs/apk/debug/app-universal-debug.apk" --clobber

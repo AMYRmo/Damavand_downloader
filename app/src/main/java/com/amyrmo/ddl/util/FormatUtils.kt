@@ -46,17 +46,17 @@ fun formatPercent(progress: Float): String {
     return "$pct%"
 }
 
-/** Extracts the speed token ("1.2MiB/s") from a yt-dlp progress line, if any. */
-fun parseSpeedFromLine(line: String?): String? {
-    if (line.isNullOrBlank()) return null
-    val match = Regex("""at\s+([0-9.]+[KMGT]?i?B/s)""").find(line)
-    return match?.groupValues?.getOrNull(1)
-}
+/**
+ * Wraps Latin/number runs ("42% · 1.2MiB/s · 0:30", URLs, file names) in a
+ * Unicode left-to-right isolate so they are not reordered inside a Persian
+ * (RTL) sentence. v1.0.0 showed "%42" and swapped speed/ETA in Persian.
+ */
+fun ltr(text: String): String = "\u2066$text\u2069"
 
 /** True when the text looks like a URL the engine can be asked about. */
 fun looksLikeUrl(text: String): Boolean {
     val trimmed = text.trim()
-    if (trimmed.isEmpty()) return false
+    if (trimmed.isEmpty() || trimmed.contains(' ')) return false
     if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return true
     // Bare domains pasted without a scheme (e.g. youtu.be/xxx).
     return Regex("""^[\w-]+(\.[\w-]+)+(/\S*)?$""").matches(trimmed)
@@ -69,5 +69,95 @@ fun normalizeUrl(text: String): String {
         trimmed
     } else {
         "https://$trimmed"
+    }
+}
+
+private val urlInText = Regex("""https?://[^\s<>"'«»“”]+""")
+
+/**
+ * Pulls the first link out of shared/copied text ("Watch this! https://..."),
+ * dropping trailing punctuation that apps append (")", ".", "،", "!").
+ * Returns null when the text holds no link.
+ */
+fun extractUrl(text: String?): String? {
+    if (text.isNullOrBlank()) return null
+    val found = urlInText.find(text)?.value
+        ?: text.trim().takeIf { looksLikeUrl(it) }
+        ?: return null
+    return found.trimEnd('.', ',', ')', ']', '}', '!', '?', ';', ':', '،', '؛', '\'', '"')
+}
+
+/** Parsed state of one yt-dlp / aria2c output line. */
+data class ProgressUpdate(
+    /** 0..1 progress of the current part, or null when the line has none. */
+    val partProgress: Float? = null,
+    val etaSeconds: Long? = null,
+    val speed: String? = null,
+    /** A new file started downloading (second part of a merge, etc). */
+    val newPart: Boolean = false,
+    /** ffmpeg post-processing started (merge / extract audio / embed). */
+    val postProcessing: Boolean = false
+)
+
+/**
+ * Parses yt-dlp progress lines ourselves instead of trusting the library's
+ * callback values: those reset to 0 for the audio part of a merged download
+ * (the bar jumped back from 100% to 0%), and are absent for aria2c.
+ */
+object ProgressParser {
+    private val sideExt = setOf("vtt", "srt", "ass", "ttml", "srv1", "srv2", "srv3", "json3", "jpg", "jpeg", "png", "webp")
+    private val ytPercent = Regex("""^\[download]\s+([0-9.]+)%""")
+    private val ytSpeed = Regex("""at\s+(~?\s*[0-9.]+\s*[KMGT]?i?B/s)""")
+    private val ytEta = Regex("""ETA\s+(?:(\d+):)?(\d+):(\d+)""")
+    private val aria = Regex("""^\[#\w+\s+[^(]*\((\d+)%\)(?:.*?DL:([0-9.]+[KMGT]?i?B))?(?:.*?ETA:((?:\d+h)?(?:\d+m)?(?:\d+s)?))?""")
+    private val postPrefixes = listOf(
+        "[Merger]", "[ExtractAudio]", "[EmbedThumbnail]", "[EmbedSubtitle]",
+        "[Metadata]", "[FixupM3u8]", "[FixupM4a]", "[FixupStretchedVideo]", "[VideoConvertor]",
+        "[VideoRemuxer]", "[ThumbnailsConvertor]"
+    )
+
+    fun parse(rawLine: String?): ProgressUpdate? {
+        val line = rawLine?.trim() ?: return null
+        if (line.isEmpty()) return null
+        if (line.startsWith("[download] Destination:")) {
+            val ext = line.substringAfterLast('.', "").lowercase()
+            // Subtitles / thumbnails are downloaded too; they are not a media part.
+            if (ext in sideExt) return null
+            return ProgressUpdate(newPart = true)
+        }
+        if (postPrefixes.any { line.startsWith(it) }) return ProgressUpdate(postProcessing = true)
+        if (line.startsWith("[download]") && line.contains("has already been downloaded")) {
+            return ProgressUpdate(partProgress = 1f)
+        }
+        ytPercent.find(line)?.let { m ->
+            val pct = m.groupValues[1].toFloatOrNull() ?: return null
+            val speed = ytSpeed.find(line)?.groupValues?.get(1)?.replace(" ", "")
+                ?.takeUnless { it.startsWith("Unknown") }
+            val eta = ytEta.find(line)?.let { e ->
+                val h = e.groupValues[1].toLongOrNull() ?: 0L
+                h * 3600 + e.groupValues[2].toLong() * 60 + e.groupValues[3].toLong()
+            }
+            return ProgressUpdate(partProgress = (pct / 100f).coerceIn(0f, 1f), etaSeconds = eta, speed = speed)
+        }
+        aria.find(line)?.let { m ->
+            val pct = m.groupValues[1].toFloatOrNull() ?: return null
+            val speed = m.groupValues.getOrNull(2)?.takeIf { it.isNotEmpty() }?.let { "$it/s" }
+            val eta = m.groupValues.getOrNull(3)?.takeIf { it.isNotEmpty() }?.let { parseAriaEta(it) }
+            return ProgressUpdate(partProgress = (pct / 100f).coerceIn(0f, 1f), etaSeconds = eta, speed = speed)
+        }
+        return null
+    }
+
+    private fun parseAriaEta(s: String): Long {
+        var total = 0L
+        Regex("""(\d+)([hms])""").findAll(s).forEach {
+            val n = it.groupValues[1].toLong()
+            total += when (it.groupValues[2]) {
+                "h" -> n * 3600
+                "m" -> n * 60
+                else -> n
+            }
+        }
+        return total
     }
 }

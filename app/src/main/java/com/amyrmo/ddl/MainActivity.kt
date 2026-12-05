@@ -1,6 +1,7 @@
 package com.amyrmo.ddl
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -9,65 +10,47 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.rememberNavController
+import com.amyrmo.ddl.ui.AppRoot
 import com.amyrmo.ddl.ui.DownloadViewModel
-import com.amyrmo.ddl.ui.HomeScreen
-import com.amyrmo.ddl.ui.SettingsScreen
+import com.amyrmo.ddl.ui.Tab
+import com.amyrmo.ddl.ui.theme.DdlColors
 import com.amyrmo.ddl.ui.theme.DdlTheme
+import com.amyrmo.ddl.util.LocaleHelper
+import com.amyrmo.ddl.util.extractUrl
 
 class MainActivity : ComponentActivity() {
 
     private val viewModel: DownloadViewModel by viewModels()
 
-    private val notificationPermission = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { /* Notification is best-effort; downloads work without it. */ }
+    private val permissionRequest = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { /* Best-effort: downloads work without notifications. */ }
+
+    override fun attachBaseContext(newBase: Context) {
+        // In-app language (Settings → Language).
+        super.attachBaseContext(LocaleHelper.wrap(newBase))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        requestNotificationPermissionIfNeeded()
-        handleShareIntent(intent)
+        requestRuntimePermissions()
+        // Only on a fresh start: v1.0.0 re-handled the same share intent on
+        // every rotation / recreation and fetched the link again.
+        if (savedInstanceState == null) handleIntent(intent)
         setContent {
             DdlTheme {
-                val navController = rememberNavController()
-                NavHost(navController = navController, startDestination = "home") {
-                    composable("home") {
-                        val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-                        val active by viewModel.activeDownloads.collectAsStateWithLifecycle()
-                        val history by viewModel.history.collectAsStateWithLifecycle()
-                        HomeScreen(
-                            uiState = uiState,
-                            activeDownloads = active,
-                            history = history,
-                            onUrlChange = viewModel::onUrlChange,
-                            onPaste = viewModel::pasteFromClipboard,
-                            onFetch = viewModel::fetchInfo,
-                            onClearFetched = viewModel::clearFetchedInfo,
-                            onSelectFormat = viewModel::selectFormat,
-                            onAudioOnlyChange = viewModel::setAudioOnly,
-                            onDownload = viewModel::startDownload,
-                            onPause = viewModel::pauseDownload,
-                            onResume = viewModel::resumeDownload,
-                            onRetry = viewModel::retryDownload,
-                            onCancel = viewModel::cancelDownload,
-                            onDismiss = viewModel::dismissDownload,
-                            onOpenFile = viewModel::openFile,
-                            onShareFile = viewModel::shareFile,
-                            onDeleteHistory = viewModel::deleteHistoryItem,
-                            onOpenSettings = { navController.navigate("settings") }
-                        )
-                    }
-                    composable("settings") {
-                        SettingsScreen(
-                            viewModel = viewModel,
-                            onBack = { navController.popBackStack() }
-                        )
-                    }
+                Surface(
+                    color = DdlColors.Background,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .safeDrawingPadding()
+                ) {
+                    AppRoot(viewModel = viewModel, onLanguageChanged = { recreate() })
                 }
             }
         }
@@ -76,25 +59,53 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleShareIntent(intent)
+        handleIntent(intent)
     }
 
-    private fun handleShareIntent(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_SEND) return
-        if (intent.type != "text/plain") return
-        val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
-        if (text.isEmpty()) return
-        // A shared message may contain more than the link; take the first
-        // http(s) URL, otherwise the whole text if it looks like a link.
-        val url = Regex("""https?://\S+""").find(text)?.value ?: text
-        viewModel.onSharedUrl(url)
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Android 10+ only allows reading the clipboard while focused.
+        if (hasFocus) viewModel.checkClipboard()
     }
 
-    private fun requestNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-        ) return
-        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    private fun handleIntent(intent: Intent?) {
+        when (intent?.action) {
+            Intent.ACTION_SEND -> {
+                // EXTRA_TEXT may be a CharSequence and the type may carry a
+                // charset ("text/plain; charset=utf-8"); v1.0.0 handled neither.
+                if (intent.type?.startsWith("text/") != true) return
+                val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+                    ?: intent.getStringExtra(Intent.EXTRA_SUBJECT)
+                val url = extractUrl(text) ?: return
+                viewModel.openUrl(url)
+            }
+            Intent.ACTION_VIEW -> {
+                val url = intent.dataString?.let { extractUrl(it) } ?: return
+                viewModel.openUrl(url)
+            }
+            ACTION_OPEN_DOWNLOADS -> viewModel.requestTab(Tab.HOME)
+            ACTION_OPEN_PLAYER -> viewModel.requestTab(Tab.LIBRARY)
+        }
+    }
+
+    private fun requestRuntimePermissions() {
+        val wanted = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            // Android 8-9: saving into Download/ needs the storage
+            // permission at runtime; v1.0.0 declared it but never asked.
+            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+                add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+        }.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (wanted.isNotEmpty()) permissionRequest.launch(wanted.toTypedArray())
+    }
+
+    companion object {
+        const val ACTION_OPEN_DOWNLOADS = "com.amyrmo.ddl.OPEN_DOWNLOADS"
+        const val ACTION_OPEN_PLAYER = "com.amyrmo.ddl.OPEN_PLAYER"
     }
 }

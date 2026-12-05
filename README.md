@@ -8,18 +8,50 @@ Vimeo, or any other site yt-dlp supports — pick a quality, and download it.
 No site list is hardcoded: every URL goes straight to yt-dlp, so new sites
 work as soon as yt-dlp supports them.
 
-## Features (v1.0.0)
+## Features (v1.1.0)
 
-- Paste a link or share one from any app (D_DL appears in the share sheet)
-- Fetches title, thumbnail, uploader, duration and available formats
-- Quality picker: Best, 2160p / 1440p / 1080p / 720p / 480p / 360p, audio-only MP3 / M4A
-- Downloads with live progress %, speed and ETA
-- Pause / resume (real resume: yt-dlp continues the partial file), cancel, retry
-- Foreground download notification, keeps downloading in the background
-- Download history saved locally (Room), open / share / delete files
-- Files land in `Download/D_DL` on the phone storage
-- Persian + English UI, follows the phone locale (Persian first)
-- In-app yt-dlp updater (Settings → Update yt-dlp)
+**Download**
+- Paste a link, share one from any app (D_DL appears in the share sheet), or
+  let D_DL offer a link you just copied (clipboard detection, can be turned off)
+- Fetches title, thumbnail, uploader, duration and the qualities the video
+  really has, with approximate sizes
+- Quality picker: Best or any available height (2160p … 144p), audio-only MP3 / M4A
+- Video + audio are merged by ffmpeg into MP4 when possible (MKV otherwise)
+- **Playlists and channels**: pick the videos you want (select all / none) and
+  download them in one batch
+- **Download queue** with a concurrency limit (1–4 at a time, Settings),
+  live progress %, speed and ETA, merge/convert step shown
+- Pause / resume (real resume from the partial file), cancel, retry; the queue
+  survives the app being closed (restored paused)
+- Foreground notification with Pause all / Cancel all, plus a "download
+  finished / failed" notification
+
+**Find**
+- **In-app YouTube search** (yt-dlp `ytsearch20:`): tap a result to choose the
+  quality, or the red button for a one-tap download with the default quality.
+  Typing words (not a link) into the main box searches too
+- **Built-in browser** with quick links (YouTube, Instagram, TikTok, X,
+  Facebook, SoundCloud, Aparat, Vimeo, Twitch, Reddit, Dailymotion, Google)
+  and a floating **Download** button for the page you are on; sign in to a
+  site there and downloads from the browser use that login
+
+**Library & player**
+- Library of finished downloads with All / Video / Audio filters
+- **Built-in Media3 player**; audio keeps playing in the background with a
+  media notification and lock-screen controls; video can too (headphones button)
+- Share, open with another app, delete the file or just remove it from the list
+
+**Settings**
+- Language: فارسی / English / phone language (Persian calendar dates in Persian)
+- Download folder: any sub-folder of `Download/` (default `Download/D_DL`) or any
+  folder you pick
+- Default quality, audio-only default, downloads at the same time
+- Subtitles (languages, embedded), embed thumbnail, embed metadata
+- aria2c (faster multi-connection downloads), proxy, import `cookies.txt`
+- yt-dlp updater (stable or nightly channel)
+
+Navigation: one bottom bar — Downloads · Search · Browser · Library; Settings
+behind the gear on Downloads.
 
 ## Engine
 
@@ -29,10 +61,15 @@ work as soon as yt-dlp supports them.
   extraction. It is the same library Seal uses. No fork, no vendored binary,
   no Chaquopy: the library is alive (last release 2025-11-16) and ships the
   newest yt-dlp, so there was no reason to vendor anything by hand.
-- Downloads run as real yt-dlp processes (`--no-playlist`, `--no-mtime`,
-  `--print after_move:filepath` to learn the exact output file).
+- Downloads run as real yt-dlp processes in a private per-download folder
+  (`--print after_move:filepath` + `--progress` to learn the exact output file
+  and keep the progress bar alive), then the file is published to
+  `Download/<folder>` through MediaStore (Android 10+), or copied there on
+  Android 8–9 (storage permission asked at runtime), or into a folder you picked.
 - Pause destroys the process and keeps the `.part` file; resume re-runs the
   same request and yt-dlp continues from where it stopped.
+- The **aria2c** artifact (`io.github.junkfood02.youtubedl-android:aria2c`) is
+  bundled for the optional faster downloader.
 
 ## UI
 
@@ -45,8 +82,8 @@ Clean and tidy like Damavand, built with the design skills:
   hairline luminous top edge, faint red ambient shadow. Everything else is
   flat matte surfaces.
 - Shape lock: cards 24dp, fields 16dp, buttons 16dp, chips are pills.
-- One main screen: URL card → active downloads → history. Settings behind
-  the gear icon. No tabs, no clutter.
+- Four tabs in a bottom bar (Downloads, Search, Browser, Library); the glass
+  URL card stays on Downloads. Settings behind the gear icon.
 - Full state cycles: loading, empty history, inline errors with retry.
 - 48dp touch targets, Material icons only (no emoji in chrome).
 
@@ -60,31 +97,35 @@ Clean and tidy like Damavand, built with the design skills:
 Requirements: Android Studio (or JDK 21 + Android SDK 36), Gradle 8.11.1
 via the wrapper. GitHub Actions (`.github/workflows/android.yml`) builds
 debug + release APKs on every push to `main` and publishes them as a
-**draft** release `v1.0.0` (arm64-v8a, armeabi-v7a, universal, plus the
+**draft** release `v<versionName>` (arm64-v8a, armeabi-v7a, universal, plus the
 debug APK).
 
-Release APKs are **unsigned** for now — no keystore secrets exist for this
-repo yet. To get a stable signature (so updates install in place), add
-these repo secrets and wire `apksigner` into the workflow:
+Pull requests into `main` get a build check (no release). Release APKs are
+**unsigned** unless these repo secrets exist — then the workflow signs them
+(stable signature, so updates install in place):
 
 - `APP_KEYSTORE_BASE64`, `APP_KEYSTORE_PASSWORD`, `APP_KEYSTORE_ALIAS`,
   `APP_KEY_PASSWORD`
+
+Local signed builds: pass the keystore with Gradle properties (never commit it):
+`-Pddl.signing.storeFile=… -Pddl.signing.storePassword=… -Pddl.signing.keyAlias=… -Pddl.signing.keyPassword=…`
 
 ## Project
 
 - Package: `com.amyrmo.ddl`
 - Kotlin + Jetpack Compose (Material 3), minSdk 26, targetSdk 36
-- Room (history), DataStore (settings), Coil (thumbnails), Navigation Compose
+- Room (queue + library, with a real v1→v2 migration), SharedPreferences
+  (settings), Coil 3 + OkHttp (thumbnails), Media3 (player), Navigation Compose
 - License: Apache-2.0
 
-## TODO (not faked, not in v1)
+## Known limitations
 
-- aria2c as external downloader (optional speed-up; the library supports it)
-- Playlist download (currently `--no-playlist`: a playlist link downloads
-  only the single video)
-- Subtitle download
-- Download queue with a concurrency limit (v1 starts every download at once)
-- In-app update check for D_DL itself
+- YouTube changes often: if a site stops working, use Settings → Update yt-dlp
+  (try the nightly channel). Some YouTube formats need a JS runtime; the
+  library bundles QuickJS for this.
+- Cancelling an info fetch leaves the yt-dlp process to finish in the background.
+- No in-app update check for D_DL itself yet.
+- Dark theme only (by design).
 
 ---
 
@@ -99,18 +140,36 @@ these repo secrets and wire `apksigner` into the workflow:
 yt-dlp می‌رسند، پس سایت‌های جدید به‌محض اینکه yt-dlp پشتیبانی‌شان کند کار
 می‌کنند.
 
-### امکانات (نسخه ۱٫۰٫۰)
+### امکانات (نسخه ۱٫۱٫۰)
 
-- چسباندن لینک یا اشتراک‌گذاری آن از هر برنامه (D_DL در منوی اشتراک‌گذاری می‌آید)
-- دریافت عنوان، تصویر بندانگشتی، آپلودکننده، مدت و فرمت‌های موجود
-- انتخاب کیفیت: بهترین، 2160p / 1440p / 1080p / 720p / 480p / 360p، فقط صدا MP3 / M4A
-- دانلود با درصد پیشرفت، سرعت و زمان باقی‌مانده
-- توقف / ادامه (ادامه واقعی: yt-dlp از همان فایل نیمه‌کاره ادامه می‌دهد)، لغو، تلاش دوباره
-- اعلان دانلود در پیش‌زمینه؛ دانلود در پس‌زمینه هم ادامه دارد
-- تاریخچه دانلودها به‌صورت محلی (Room)؛ باز کردن / اشتراک‌گذاری / حذف فایل
-- فایل‌ها در `Download/D_DL` حافظه گوشی ذخیره می‌شوند
-- رابط فارسی + انگلیسی، مطابق زبان گوشی (اول فارسی)
-- به‌روزرسانی yt-dlp از داخل برنامه (تنظیمات ← به‌روزرسانی yt-dlp)
+**دانلود**
+- چسباندن لینک، اشتراک‌گذاری از هر برنامه، یا پیشنهاد خودکار لینکِ کپی‌شده (قابل خاموش کردن)
+- دریافت عنوان، تصویر، آپلودکننده، مدت و کیفیت‌هایی که ویدیو واقعاً دارد، با حجم تقریبی
+- انتخاب کیفیت: بهترین یا هر کیفیت موجود (2160p تا 144p)، فقط صدا MP3 / M4A
+- ادغام ویدیو و صدا با ffmpeg در MP4 (در صورت امکان، وگرنه MKV)
+- **پلی‌لیست و کانال**: انتخاب ویدیوها (همه / هیچ) و دانلود دسته‌ای
+- **صف دانلود** با محدودیت هم‌زمانی (۱ تا ۴)، درصد، سرعت و زمان باقی‌مانده، نمایش مرحله ادغام/تبدیل
+- توقف / ادامه واقعی، لغو، تلاش دوباره؛ صف پس از بستن برنامه حفظ می‌شود
+- اعلان پیش‌زمینه با «توقف همه / لغو همه» و اعلان پایان یا شکست دانلود
+
+**پیدا کردن**
+- **جستجوی یوتیوب داخل برنامه** (`ytsearch20:`)؛ برای انتخاب کیفیت روی نتیجه بزنید یا دکمه قرمز برای دانلود فوری. نوشتن کلمه (نه لینک) در کادر اصلی هم جستجو می‌کند
+- **مرورگر داخلی** با دسترسی سریع (یوتیوب، اینستاگرام، تیک‌تاک، ایکس، فیسبوک، ساندکلاود، آپارات، ویمئو، توییچ، ردیت، دیلی‌موشن، گوگل) و **دکمه شناور دانلود**؛ با ورود به سایت در مرورگر، دانلود از همان حساب انجام می‌شود
+
+**کتابخانه و پخش‌کننده**
+- کتابخانه دانلودهای تمام‌شده با فیلتر همه / ویدیو / صدا
+- **پخش‌کننده داخلی Media3**؛ صدا در پس‌زمینه با اعلان و کنترل صفحه قفل پخش می‌شود؛ ویدیو هم با دکمه هدفون
+- اشتراک‌گذاری، باز کردن با برنامه دیگر، حذف فایل یا فقط حذف از فهرست
+
+**تنظیمات**
+- زبان: فارسی / English / زبان گوشی (تاریخ شمسی در حالت فارسی)
+- پوشه دانلود: هر زیرپوشه از `Download/` (پیش‌فرض `Download/D_DL`) یا هر پوشه دلخواه
+- کیفیت پیش‌فرض، فقط صدا، تعداد دانلود هم‌زمان
+- زیرنویس (زبان‌ها، داخل ویدیو)، افزودن کاور و اطلاعات فایل
+- aria2c (دانلود چنداتصالی سریع‌تر)، پراکسی، وارد کردن `cookies.txt`
+- به‌روزرسانی yt-dlp (کانال پایدار یا شبانه)
+
+ناوبری: یک نوار پایین — دانلودها · جستجو · مرورگر · کتابخانه؛ تنظیمات پشت آیکون چرخ‌دنده.
 
 ### موتور
 
@@ -124,8 +183,8 @@ yt-dlp می‌رسند، پس سایت‌های جدید به‌محض اینک�
 ### رابط کاربری
 
 تمیز و مرتب مثل دماوند: تم تیره، قرمز دماوند `#E5322D` تنها رنگ تأکیدی،
-شیشه مایع (Liquid Glass) فقط روی کارت اصلی دانلود، یک صفحه اصلی
-(کارت لینک ← دانلودهای فعال ← تاریخچه)، تنظیمات پشت آیکون چرخ‌دنده.
+شیشه مایع (Liquid Glass) فقط روی کارت اصلی دانلود، چهار زبانه در نوار پایین
+(دانلودها، جستجو، مرورگر، کتابخانه)، تنظیمات پشت آیکون چرخ‌دنده.
 
 ### ساخت
 
@@ -135,6 +194,6 @@ yt-dlp می‌رسند، پس سایت‌های جدید به‌محض اینک�
 ```
 
 گیت‌هاب اکشن در هر پوش به `main`، APKهای دیباگ و ریلیز را می‌سازد و به‌صورت
-ریلیز **پیش‌نویس** `v1.0.0` منتشر می‌کند. APK ریلیز فعلاً **بدون امضا** است؛
-برای امضای پایدار (نصب آپدیت روی نسخه قبلی) باید سکرت‌های کی‌استور به ریپو
-اضافه شوند (بالا را ببینید).
+ریلیز **پیش‌نویس** `v<نسخه>` منتشر می‌کند؛ برای Pull Requestها فقط ساخت بررسی
+می‌شود. APK ریلیز بدون سکرت‌های کی‌استور **بدون امضا** است؛ با افزودن سکرت‌ها
+(بالا را ببینید) امضای پایدار می‌گیرد و آپدیت روی نسخه قبلی نصب می‌شود.

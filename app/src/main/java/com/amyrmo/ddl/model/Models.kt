@@ -5,61 +5,108 @@ sealed class FormatChoice {
     abstract val label: String
     abstract val ytDlpFormat: String
 
-    /** Best video + best audio merged by yt-dlp/ffmpeg. */
+    /** Stable key used to persist the choice (settings + queued downloads). */
+    abstract val key: String
+
+    /** Best video + best audio merged by yt-dlp/ffmpeg, falling back to the best single file. */
     data class Best(override val label: String = "best") : FormatChoice() {
-        override val ytDlpFormat: String = "bestvideo+bestaudio/best"
+        override val ytDlpFormat: String = "bv*+ba/b"
+        override val key: String = "best"
     }
 
-    /** Best video at or below [height]p plus best audio. */
+    /**
+     * Best video at or below [height]p plus best audio. The trailing
+     * fallbacks keep the request valid when a site has no stream at or below
+     * that height (v1.0.0 failed with "Requested format is not available")
+     * or only serves pre-merged files.
+     */
     data class VideoHeight(val height: Int) : FormatChoice() {
         override val label: String = "${height}p"
         override val ytDlpFormat: String =
-            "bestvideo[height<=$height]+bestaudio/best[height<=$height]"
+            "bv*[height<=$height]+ba/b[height<=$height]/bv*+ba/b"
+        override val key: String = height.toString()
     }
 
-    /** Audio-only extraction. */
+    /** Audio-only extraction (needs ffmpeg, which is bundled). */
     data class Audio(val audioFormat: String) : FormatChoice() {
         override val label: String = audioFormat.uppercase()
-        override val ytDlpFormat: String = "bestaudio"
+
+        // "bestaudio" alone failed on sites that only serve muxed files
+        // (many TikTok/Instagram posts): fall back to the best file and let
+        // ffmpeg extract the audio from it.
+        override val ytDlpFormat: String =
+            if (audioFormat == "m4a") "ba[ext=m4a]/ba/b" else "ba/b"
+        override val key: String = "audio_$audioFormat"
     }
 
     val isAudioOnly: Boolean
         get() = this is Audio
+
+    companion object {
+        /** Parses a stored key (or a v1.0.0 label such as "1080p" / "MP3"). */
+        fun fromKey(key: String?): FormatChoice {
+            val k = key?.trim().orEmpty()
+            return when {
+                k.isEmpty() || k.equals("best", true) -> Best()
+                k.startsWith("audio_") -> Audio(k.removePrefix("audio_").ifBlank { "mp3" })
+                k.equals("mp3", true) || k.equals("m4a", true) -> Audio(k.lowercase())
+                k.removeSuffix("p").toIntOrNull() != null -> VideoHeight(k.removeSuffix("p").toInt())
+                else -> Best()
+            }
+        }
+    }
 }
 
-/** Video metadata returned by yt-dlp for a URL. */
+/** Video metadata returned by yt-dlp for a single URL. */
 data class VideoDetails(
     val url: String,
+    val id: String,
     val title: String,
     val uploader: String?,
     val durationSec: Int,
     val thumbnailUrl: String?,
     val extractor: String?,
-    val formats: List<VideoFormatInfo>
+    /** Available video heights (normalised to 2160/1440/1080/...), highest first. */
+    val heights: List<Int>,
+    /** Approximate size (video + best audio) per normalised height, when known. */
+    val sizeByHeight: Map<Int, Long>,
+    val audioSize: Long?,
+    val isLive: Boolean
+) {
+    val hasVideo: Boolean get() = heights.isNotEmpty()
+}
+
+/** One entry of a playlist, channel or search result (flat extraction). */
+data class PlaylistEntry(
+    val url: String,
+    val id: String,
+    val title: String,
+    val durationSec: Int,
+    val thumbnailUrl: String?,
+    val uploader: String?
 )
 
-/** One stream format reported by yt-dlp, reduced to what the picker needs. */
-data class VideoFormatInfo(
-    val formatId: String,
-    val height: Int,
-    val ext: String?,
-    val vcodec: String?,
-    val acodec: String?,
-    val fileSizeApprox: Long
-) {
-    val hasVideo: Boolean get() = vcodec != null && vcodec != "none"
-    val hasAudio: Boolean get() = acodec != null && acodec != "none"
+/** What a URL resolved to. */
+sealed interface FetchResult {
+    data class Single(val details: VideoDetails) : FetchResult
+    data class Playlist(
+        val url: String,
+        val title: String,
+        val uploader: String?,
+        val entries: List<PlaylistEntry>
+    ) : FetchResult
 }
 
 enum class DownloadStatus {
     QUEUED, RUNNING, PAUSED, COMPLETED, FAILED, CANCELLED
 }
 
-/** A download in progress (or paused/failed) — the live, in-memory state. */
+/** A download in progress (or queued/paused/failed): the live state. */
 data class ActiveDownload(
     val id: String,
     val url: String,
     val title: String,
+    val uploader: String? = null,
     val thumbnailUrl: String?,
     val durationSec: Int,
     val format: FormatChoice,
@@ -67,6 +114,10 @@ data class ActiveDownload(
     val progress: Float = 0f,
     val etaSeconds: Long = -1,
     val speedText: String? = null,
+    /** Which part is downloading (video then audio when merging). */
+    val partIndex: Int = 0,
+    /** yt-dlp is merging / extracting audio / embedding (no byte progress). */
+    val postProcessing: Boolean = false,
     val filePath: String? = null,
     val error: String? = null,
     val createdAt: Long = System.currentTimeMillis()
