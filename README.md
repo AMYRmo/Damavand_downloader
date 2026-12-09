@@ -148,6 +148,32 @@ Local signed builds: pass the keystore with Gradle properties (never commit it):
   (settings), Coil 3 + OkHttp (thumbnails), Media3 (player), Navigation Compose
 - License: Apache-2.0
 
+## Changelog
+
+### 1.3.1 — bug fixes
+- A seeding torrent was saved as "running" again a few seconds after it
+  finished; after an app restart it came back paused and was copied into the
+  download folder a second time. Seeding torrents now stay finished.
+- Opening the magnet link of a torrent already in the queue could overwrite
+  its resume data with an empty one (the download started over) or mark it
+  failed; the lookup copy is now ignored.
+- Removing a torrent while its finished files were being copied out made
+  duplicates or half-published files; removal now waits for the copy and
+  honours "keep files".
+- When copying a multi-file torrent stopped part-way (e.g. storage full), the
+  files already copied never appeared in the Library. They do now.
+- "Keep files" on a paused torrent could silently keep nothing if the idle
+  torrent engine shut down during the check.
+- Retry after "storage full" now restarts at once (libtorrent's upload mode is
+  cleared) instead of waiting up to ~10 minutes.
+- Turning off "Seed after download" now stops torrents that are seeding.
+- Pause is ignored while a finished torrent is being saved (it left the row
+  paused after the files were already in the Library).
+- `.torrent` links that redirect from http to https now download.
+- Rare races fixed: a resumed torrent with no progress updates, a torrent
+  cancelled while being added staying in the engine, two engine sessions on
+  the same port after an idle stop.
+
 ## Known limitations
 
 - Torrents download into the app's private storage and are copied into the
@@ -218,6 +244,25 @@ yt-dlp می‌رسند، پس سایت‌های جدید به‌محض اینک�
 - به‌روزرسانی yt-dlp (کانال پایدار یا شبانه)
 
 ناوبری: یک نوار پایین — دانلودها · جستجو · مرورگر · کتابخانه؛ تنظیمات پشت آیکون چرخ‌دنده.
+
+### تغییرات
+
+#### ۱٫۳٫۱ — رفع اشکال
+- تورنتی که در حال سید بود چند ثانیه بعد از پایان دوباره «در حال اجرا»
+  ذخیره می‌شد؛ پس از بستن برنامه، متوقف برمی‌گشت و فایل‌هایش دوباره در پوشه
+  دانلود کپی می‌شد. حالا تمام‌شده می‌ماند.
+- باز کردن لینک مگنتِ تورنتی که در صف بود می‌توانست اطلاعات ادامه دانلود را
+  خالی کند (دانلود از اول شروع می‌شد) یا آن را ناموفق نشان دهد؛ درست شد.
+- حذف تورنت در حین کپی فایل‌های تمام‌شده، فایل تکراری یا نیمه‌کاره می‌ساخت؛
+  حالا حذف منتظر کپی می‌ماند و «نگه‌داشتن فایل‌ها» را رعایت می‌کند.
+- اگر کپی تورنت چندفایلی وسط کار متوقف می‌شد (مثلاً پر شدن حافظه)، فایل‌های
+  کپی‌شده در کتابخانه نمی‌آمدند. حالا می‌آیند.
+- «نگه‌داشتن فایل‌ها» برای تورنتِ متوقف ممکن بود بی‌صدا هیچ فایلی نگه ندارد.
+- تلاش دوباره پس از پر شدن حافظه حالا فوراً ادامه می‌دهد، نه بعد از ~۱۰ دقیقه.
+- خاموش کردن «سید بعد از دانلود» حالا سیدهای جاری را متوقف می‌کند.
+- توقف در حین ذخیره تورنتِ تمام‌شده نادیده گرفته می‌شود.
+- لینک‌های ‎.torrent‎ که از http به https هدایت می‌شوند حالا دانلود می‌شوند.
+- چند رقابت (race) نادر در موتور تورنت رفع شد.
 
 ### موتور
 

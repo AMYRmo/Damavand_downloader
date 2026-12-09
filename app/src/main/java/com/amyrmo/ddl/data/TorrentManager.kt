@@ -23,6 +23,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -90,6 +91,12 @@ class TorrentManager(
     private val handles = ConcurrentHashMap<String, TorrentHandle>()
     private val records = ConcurrentHashMap<String, TorrentRecord>()
     private val finishing = ConcurrentHashMap.newKeySet<String>()
+
+    /** The finishing (publish) job per id: cancel() waits for it. */
+    private val finishJobs = ConcurrentHashMap<String, Job>()
+
+    /** Torrents removed by the user meanwhile, with their "keep files" answer. */
+    private val cancelRequests = ConcurrentHashMap<String, Boolean>()
     private val fetching = AtomicInteger(0)
     private val dbLock = Mutex()
     private var pollJob: Job? = null
@@ -121,6 +128,17 @@ class TorrentManager(
         }
         scope.launch { settings.torrentDht.drop(1).collect { applySettings() } }
         scope.launch { settings.torrentWifiOnly.drop(1).collect { applyNetworkState() } }
+        // "Seed after download" switched off: stop the torrents seeding now
+        // (1.3.0 kept them uploading until each was stopped by hand).
+        scope.launch {
+            settings.torrentSeed.drop(1).collect { seed ->
+                if (!seed) {
+                    downloads.activeDownloads.value
+                        .filter { it.isTorrent && it.seeding }
+                        .forEach { stopSeeding(it.id) }
+                }
+            }
+        }
     }
 
     // ---- metadata --------------------------------------------------------
@@ -164,19 +182,34 @@ class TorrentManager(
     suspend fun fetchTorrentUrl(url: String, userAgent: String? = null): TorrentMeta = withContext(Dispatchers.IO) {
         requireAvailable()
         val bytes = try {
-            val conn = URL(url).openConnection() as HttpURLConnection
-            conn.connectTimeout = 20_000
-            conn.readTimeout = 30_000
-            conn.instanceFollowRedirects = true
-            userAgent?.let { conn.setRequestProperty("User-Agent", it) }
-            runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
-                ?.let { conn.setRequestProperty("Cookie", it) }
-            try {
-                if (conn.responseCode !in 200..299) throw EngineException("torrent_bad_file")
-                conn.inputStream.use { readLimited(it) }
-            } finally {
-                conn.disconnect()
+            // Redirects are followed by hand: HttpURLConnection does not
+            // follow http -> https, so 1.3.0 failed on such .torrent links.
+            var current = url
+            var result: ByteArray? = null
+            var hops = 0
+            while (result == null) {
+                val conn = URL(current).openConnection() as HttpURLConnection
+                conn.connectTimeout = 20_000
+                conn.readTimeout = 30_000
+                conn.instanceFollowRedirects = false
+                userAgent?.let { conn.setRequestProperty("User-Agent", it) }
+                runCatching { CookieManager.getInstance().getCookie(current) }.getOrNull()
+                    ?.let { conn.setRequestProperty("Cookie", it) }
+                try {
+                    val code = conn.responseCode
+                    if (code in 300..399) {
+                        val next = TorrentLogic.redirectTarget(current, conn.getHeaderField("Location"))
+                        if (next == null || ++hops > MAX_REDIRECTS) throw EngineException("torrent_download_failed")
+                        current = next
+                        continue
+                    }
+                    if (code !in 200..299) throw EngineException("torrent_bad_file")
+                    result = conn.inputStream.use { readLimited(it) }
+                } finally {
+                    conn.disconnect()
+                }
             }
+            result
         } catch (e: EngineException) {
             throw e
         } catch (e: Exception) {
@@ -270,6 +303,9 @@ class TorrentManager(
             scope.launch { stopSeeding(id) }
             return
         }
+        // Finished and being copied out: pausing now left the row PAUSED
+        // (or PAUSED + seeding) after the files were already published.
+        if (id in finishing) return
         downloads.updateExternal(id) {
             it.copy(status = DownloadStatus.PAUSED, speedText = null, uploadSpeedText = null, etaSeconds = -1, peers = 0, seeds = 0)
         }
@@ -295,11 +331,14 @@ class TorrentManager(
         downloads.updateExternal(id) { it.copy(status = DownloadStatus.RUNNING, error = null, torrentPhase = TorrentPhase.CHECKING) }
         scope.launch {
             try {
-                val th = handles[id]?.takeIf { it.isValid }
+                val th = handle(id)
                 if (th != null) {
                     // Retry after a libtorrent error (disk full, file error):
                     // the error state must be cleared or resume() does nothing.
+                    // A full disk also puts the torrent in upload mode, which
+                    // libtorrent only leaves on its own after ~10 minutes.
                     runCatching { th.swig().clear_error() }
+                    runCatching { th.unsetFlags(TorrentFlags.UPLOAD_MODE) }
                     th.unsetFlags(TorrentFlags.AUTO_MANAGED)
                     th.resume()
                 } else {
@@ -320,11 +359,20 @@ class TorrentManager(
      */
     fun cancel(id: String, keepFiles: Boolean) {
         val item = downloads.findItem(id) ?: return
+        cancelRequests[id] = keepFiles
+        val wasFinishing = id in finishing
         downloads.removeExternal(id)
         scope.launch {
-            var th = handles[id]?.takeIf { it.isValid }
+            // All files done and being copied out: wait for that job (it
+            // honours keepFiles). 1.3.0 raced it: the copy here made
+            // duplicates and cleanup deleted the files under the other copy.
+            finishJobs[id]?.join()
+            var th = handle(id)
             // A seeding torrent is already published: just drop the private copy.
-            if (keepFiles && !item.seeding && item.status != DownloadStatus.COMPLETED) {
+            // A finishing one publishes every selected file itself.
+            if (keepFiles && !item.seeding && !wasFinishing && item.status != DownloadStatus.COMPLETED) {
+                // Keeps the idle stop from closing the session mid-inspection.
+                fetching.incrementAndGet()
                 try {
                     if (th == null) th = loadForInspection(id)
                     val h = th
@@ -344,6 +392,8 @@ class TorrentManager(
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "keep files failed", e)
+                } finally {
+                    fetching.decrementAndGet()
                 }
             }
             handles.remove(id)
@@ -410,7 +460,7 @@ class TorrentManager(
         val rec = records[id] ?: return@withLock
         val item = downloads.findItem(id) ?: return@withLock
         val updated = rec.copy(
-            status = statusOverride ?: item.status.name,
+            status = statusOverride ?: TorrentLogic.recordStatus(item.status, item.seeding, STATUS_SEEDING),
             progress = item.progress,
             error = item.error
         )
@@ -425,6 +475,7 @@ class TorrentManager(
     private suspend fun cleanup(id: String) {
         records.remove(id)
         finishing.remove(id)
+        cancelRequests.remove(id)
         dbLock.withLock { runCatching { dao.deleteById(id) } }
         dataDir(id).deleteRecursively()
         torrentFile(id).delete()
@@ -448,7 +499,8 @@ class TorrentManager(
     // ---- session -----------------------------------------------------------
 
     private fun ensureSession(): SessionManager {
-        session?.let { return it }
+        // Always under the lock: an unlocked fast path could hand out the
+        // session the idle stop was just shutting down.
         synchronized(sessionLock) {
             session?.let { return it }
             requireAvailable()
@@ -508,15 +560,21 @@ class TorrentManager(
                     is AddTorrentAlert -> onAdded(alert)
                     is SaveResumeDataAlert -> {
                         val id = idForHandle(alert.handle()) ?: return
+                        // Fetching the magnet of a queued torrent adds a temporary
+                        // copy (same info-hash, temp folder, no data): its resume
+                        // data overwrote the real one and the download restarted.
+                        if (!TorrentLogic.ownsSavePath(alert.params().savePath, dataDir(id).absolutePath)) return
                         val data = AddTorrentParams.writeResumeDataBuf(alert.params())
                         writeAtomic(resumeFile(id), data)
                     }
                     is TorrentErrorAlert -> {
                         val id = idForHandle(alert.handle()) ?: return
+                        if (!ownsHandle(id, alert.handle())) return
                         fail(id, errorText(alert.error()))
                     }
                     is FileErrorAlert -> {
                         val id = idForHandle(alert.handle()) ?: return
+                        if (!ownsHandle(id, alert.handle())) return
                         fail(id, errorText(alert.error()))
                     }
                 }
@@ -529,7 +587,16 @@ class TorrentManager(
     private fun onAdded(alert: AddTorrentAlert) {
         val th = alert.handle()
         if (!th.isValid) return
-        val id = idForHash(th.infoHash().toHex()) ?: return
+        val id = idForHash(th.infoHash().toHex())
+        if (id == null) {
+            // Cancelled before libtorrent finished adding it: nobody would
+            // ever remove it, and it could start downloading on its own.
+            val path = runCatching { th.savePath() }.getOrNull()
+            runCatching { session?.remove(th) }
+            path?.let { File(it) }?.takeIf { it.parentFile?.absolutePath == File(root, "data").absolutePath }
+                ?.deleteRecursively()
+            return
+        }
         val err = alert.error()
         if (err.isError) {
             fail(id, errorText(err))
@@ -545,6 +612,9 @@ class TorrentManager(
 
     private fun errorText(e: org.libtorrent4j.ErrorCode): String =
         runCatching { e.message }.getOrNull()?.takeIf { it.isNotBlank() } ?: "torrent_failed"
+
+    private fun ownsHandle(id: String, th: TorrentHandle): Boolean =
+        TorrentLogic.ownsSavePath(runCatching { th.savePath() }.getOrNull(), dataDir(id).absolutePath)
 
     private fun idForHash(hex: String): String? {
         val h = hex.lowercase()
@@ -575,8 +645,12 @@ class TorrentManager(
         pollJob = scope.launch {
             var tick = 0
             while (isActive) {
-                val running = runningTorrents()
+                var running: List<ActiveDownload>
                 val stop = synchronized(this@TorrentManager) {
+                    // Read inside the lock: a snapshot taken before it could
+                    // miss a resume() that found pollJob still set, leaving
+                    // that torrent RUNNING with nobody polling it.
+                    running = runningTorrents()
                     if (running.isEmpty()) {
                         pollJob = null
                         true
@@ -648,7 +722,8 @@ class TorrentManager(
         downloads.updateExternal(id) {
             it.copy(postProcessing = true, speedText = null, etaSeconds = -1, torrentPhase = TorrentPhase.FINISHING)
         }
-        scope.launch {
+        // Lazy + registered before it runs, so cancel() always finds it.
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             val th = handle(id)
             val rec = records[id]
             if (th == null || rec == null) {
@@ -668,9 +743,14 @@ class TorrentManager(
                 }
                 delay(1500)
                 val ti = runCatching { th.torrentFile() }.getOrNull() ?: TorrentInfo(torrentFile(id))
-                val count = publishAndRecord(id, rec, ti, rec.selected, keepSource = seed)
+                // Removed meanwhile: publish only when the user kept the files.
+                val removed = downloads.findItem(id) == null
+                if (removed && cancelRequests[id] != true) return@launch
+                val count = publishAndRecord(id, rec, ti, rec.selected, keepSource = seed && !removed)
                 if (count == 0) throw EngineException("no_output_file")
-                if (seed) {
+                // Removed while the files were copied: no seeding of an
+                // invisible torrent; cancel() removes it from the session.
+                if (seed && downloads.findItem(id) != null) {
                     downloads.updateExternal(id) {
                         it.copy(
                             seeding = true, postProcessing = false, progress = 1f,
@@ -699,6 +779,9 @@ class TorrentManager(
                 fail(id, e.message ?: "torrent_failed")
             }
         }
+        finishJobs[id] = job
+        job.invokeOnCompletion { finishJobs.remove(id, job) }
+        job.start()
     }
 
     private suspend fun stopSeeding(id: String) {
@@ -728,21 +811,33 @@ class TorrentManager(
     ): Int {
         val fs = ti.files()
         val published = ArrayList<Pair<Int, PublishedFile>>()
-        for (i in indices.sorted()) {
-            if (i >= fs.numFiles() || fs.padFileAt(i)) continue
-            val rel = fs.filePath(i)
-            val src = File(dataDir(id), rel)
-            if (!src.isFile) continue
-            val subDir = File(rel).parent?.replace(File.separatorChar, '/')
-            val p = MediaPublisher.publish(
-                context, src, settings.folderName.value, settings.treeUri.value,
-                subDir = subDir, keepSource = keepSource
-            )
-            published += i to p
+        try {
+            for (i in indices.sorted()) {
+                if (i >= fs.numFiles() || fs.padFileAt(i)) continue
+                val rel = fs.filePath(i)
+                val src = File(dataDir(id), rel)
+                if (!src.isFile) continue
+                val subDir = File(rel).parent?.replace(File.separatorChar, '/')
+                val p = MediaPublisher.publish(
+                    context, src, settings.folderName.value, settings.treeUri.value,
+                    subDir = subDir, keepSource = keepSource
+                )
+                published += i to p
+            }
+        } catch (e: Exception) {
+            // E.g. disk full on the 3rd file: the first two were already
+            // moved out of the private folder, so a retry skips them. 1.3.0
+            // then never added them to the Library. Record them now.
+            if (published.isNotEmpty()) runCatching { recordLibrary(id, rec, published) }
+            throw e
         }
         if (published.isEmpty()) return 0
-        val media = published.filter { (_, p) -> p.mime.startsWith("audio/") || p.mime.startsWith("video/") }
-        val forLibrary = media.ifEmpty { listOf(published.maxBy { it.second.size }) }
+        recordLibrary(id, rec, published)
+        return published.size
+    }
+
+    private suspend fun recordLibrary(id: String, rec: TorrentRecord, published: List<Pair<Int, PublishedFile>>) {
+        val forLibrary = TorrentLogic.libraryPicks(published) { it.mime to it.size }
         val now = System.currentTimeMillis()
         forLibrary.forEachIndexed { n, (i, p) ->
             historyDao.insert(
@@ -765,7 +860,6 @@ class TorrentManager(
                 )
             )
         }
-        return published.size
     }
 
     // ---- idle stop -------------------------------------------------------
@@ -783,10 +877,13 @@ class TorrentManager(
                 if (fetching.get() > 0 || pollJob != null || runningTorrents().isNotEmpty()) return@launch
                 session = null
                 handles.clear()
-            }
-            runCatching {
-                sm.removeListener(listener)
-                sm.stop()
+                // Stopped inside the lock: a new session started meanwhile
+                // would otherwise run next to the one shutting down (two
+                // sessions on the same listen port).
+                runCatching {
+                    sm.removeListener(listener)
+                    sm.stop()
+                }
             }
         }
     }
@@ -848,5 +945,6 @@ class TorrentManager(
         private const val MAGNET_TIMEOUT_S = 90
         private const val MAX_TORRENT_FILE = 16 * 1024 * 1024
         private const val IDLE_STOP_MS = 60_000L
+        private const val MAX_REDIRECTS = 5
     }
 }
