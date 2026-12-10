@@ -8,6 +8,7 @@ import com.amyrmo.ddl.data.SettingsStore
 import com.amyrmo.ddl.data.TorrentManager
 import com.amyrmo.ddl.data.YtDlpEngine
 import com.amyrmo.ddl.service.DownloadService
+import com.amyrmo.ddl.ui.messageRes
 import com.amyrmo.ddl.util.LocaleHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +57,23 @@ class DdlApplication : Application() {
         appScope.launch { engine.init() }
         appScope.launch {
             downloadManager.finished.collect {
-                DownloadService.notifyFinished(LocaleHelper.wrap(this@DdlApplication), it.id, it.title, it.success)
+                val ctx = LocaleHelper.wrap(this@DdlApplication)
+                if (it.success) {
+                    DownloadService.notifyFinished(ctx, it.id, it.title, true)
+                } else {
+                    // "Title — This track is DRM-protected…": the reason, not
+                    // just "failed"; a playlist batch reports once.
+                    val reason = it.kind?.messageRes()?.let { r -> ctx.getString(r) }
+                    val title = if (it.failedCount > 1) {
+                        ctx.getString(R.string.notif_batch_failed_title, it.failedCount)
+                    } else {
+                        null
+                    }
+                    val text = listOfNotNull(it.title.takeIf { _ -> it.failedCount == 1 }, reason)
+                        .joinToString(" — ")
+                        .ifBlank { it.title }
+                    DownloadService.notifyFinished(ctx, it.id, text, false, title)
+                }
             }
         }
     }

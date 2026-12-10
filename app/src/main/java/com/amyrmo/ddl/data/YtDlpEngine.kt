@@ -8,6 +8,7 @@ import com.amyrmo.ddl.model.FetchResult
 import com.amyrmo.ddl.model.FormatChoice
 import com.amyrmo.ddl.model.PlaylistEntry
 import com.amyrmo.ddl.model.VideoDetails
+import com.amyrmo.ddl.util.TitleFallback
 import com.yausername.aria2c.Aria2c
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
@@ -160,7 +161,8 @@ class YtDlpEngine(
         }
     }
 
-    private fun applyCommon(req: YoutubeDLRequest) {
+    /** [quiet] false keeps yt-dlp's warnings (a probe reads per-item DRM warnings from them). */
+    private fun applyCommon(req: YoutubeDLRequest, quiet: Boolean = true) {
         val proxy = settings.proxy.value.trim()
         if (proxy.isNotEmpty()) req.addOption("--proxy", proxy)
         val cookies = cookiesFile()
@@ -171,14 +173,20 @@ class YtDlpEngine(
             req.addOption("--cookies", web.absolutePath)
         }
         req.addOption("--socket-timeout", "20")
-        req.addOption("--no-warnings")
+        if (quiet) req.addOption("--no-warnings")
     }
 
     // ---- metadata ------------------------------------------------------
 
-    private suspend fun runJson(req: YoutubeDLRequest): JSONObject = withContext(Dispatchers.IO) {
+    private suspend fun runJson(req: YoutubeDLRequest): JSONObject = runJsonWithErr(req).first
+
+    /** Runs a -J request; returns the JSON and yt-dlp's stderr. */
+    private suspend fun runJsonWithErr(
+        req: YoutubeDLRequest,
+        quiet: Boolean = true
+    ): Pair<JSONObject, String> = withContext(Dispatchers.IO) {
         awaitReady()
-        applyCommon(req)
+        applyCommon(req, quiet)
         val processId = "info-" + UUID.randomUUID()
         // Cancelling the coroutine (new link, cleared card, next search) must
         // also kill yt-dlp: 1.2.0 left every abandoned Python process running
@@ -209,9 +217,52 @@ class YtDlpEngine(
         val start = out.indexOf('{')
         if (start < 0) throw EngineException(cleanError(resp.err))
         try {
-            JSONObject(out.substring(start))
+            JSONObject(out.substring(start)) to resp.err.orEmpty()
         } catch (e: Exception) {
             throw EngineException(cleanError(resp.err.ifBlank { e.message }))
+        }
+    }
+
+    /**
+     * Full (not flat) metadata for up to [maxItems] items of [url] (a
+     * playlist, or one video), without downloading anything. Used for
+     * playlists whose flat listing has no titles (every SoundCloud set):
+     * it fills in titles / artwork and tells which items can never be
+     * downloaded (DRM, private, removed, geo-blocked) before they are queued,
+     * and backfills the title of a failed download. Never bypasses DRM: a
+     * DRM item is only reported as such.
+     */
+    suspend fun probe(url: String, maxItems: Int = PROBE_MAX_ITEMS, single: Boolean = false): List<ProbedItem> {
+        val req = YoutubeDLRequest(url)
+        req.addOption("-J")
+        if (single) req.addOption("--no-playlist")
+        // A DRM / geo-blocked item still returns its metadata, with a warning
+        // naming the item, instead of failing the whole run.
+        req.addOption("--ignore-no-formats-error")
+        req.addOption("--ignore-errors")
+        req.addOption("-I", "1:$maxItems")
+        val (json, err) = runJsonWithErr(req, quiet = false)
+        val problems = ErrorClassifier.itemProblems(err)
+        val type = json.optString("_type", "video")
+        val objects = if (type == "playlist" || type == "multi_video") {
+            val arr = json.optJSONArray("entries") ?: JSONArray()
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+        } else {
+            listOf(json)
+        }
+        return objects.map { o ->
+            val id = o.optString("id", "")
+            val formats = o.optJSONArray("formats")
+            val playable = (formats != null && formats.length() > 0) || o.optStringOrNull("url") != null
+            ProbedItem(
+                id = id,
+                url = o.optStringOrNull("webpage_url") ?: o.optStringOrNull("original_url") ?: url,
+                title = (o.optStringOrNull("track") ?: o.optStringOrNull("title"))?.trim(),
+                uploader = o.optStringOrNull("uploader") ?: o.optStringOrNull("artist") ?: o.optStringOrNull("channel"),
+                thumbnailUrl = bestThumbnail(o),
+                durationSec = o.optDouble("duration", 0.0).let { if (it.isNaN()) 0 else it.toInt() },
+                problem = problems[id] ?: if (playable) null else "no_formats"
+            )
         }
     }
 
@@ -303,6 +354,9 @@ class YtDlpEngine(
         // Print the final path after every post-processor (merge, extract
         // audio, embed) so we know exactly which file was produced.
         req.addOption("--print", "after_move:$FILEPATH_MARKER%(filepath)s")
+        // Title / artist / artwork as soon as yt-dlp knows them, so a row
+        // queued with only a URL (flat playlist entry) gets its real title.
+        req.addOption("--print", "before_dl:$META_MARKER%(title)s\t%(uploader)s\t%(thumbnail)s")
         req.addOption("-f", format.ytDlpFormat)
         if (format is FormatChoice.Audio) {
             req.addOption("-x")
@@ -388,10 +442,14 @@ class YtDlpEngine(
             val isYt = ie.startsWith("Youtube", true) || url.contains("youtube.com") || url.contains("youtu.be")
             val thumb = bestThumbnail(o)
                 ?: if (isYt && id.isNotEmpty() && ie.equals("Youtube", true)) "https://i.ytimg.com/vi/$id/mqdefault.jpg" else null
+            val title = o.optStringOrNull("title")
             list += PlaylistEntry(
                 url = url,
                 id = id,
-                title = o.optStringOrNull("title") ?: url,
+                // No title in flat mode (SoundCloud sets): the slug for now,
+                // never the raw api-v2 URL.
+                title = title ?: TitleFallback.fromUrl(url),
+                titleKnown = title != null,
                 durationSec = o.optDouble("duration", 0.0).let { if (it.isNaN()) 0 else it.toInt() },
                 thumbnailUrl = thumb,
                 uploader = o.optStringOrNull("uploader") ?: o.optStringOrNull("channel")
@@ -463,6 +521,19 @@ class YtDlpEngine(
     companion object {
         private const val TAG = "DDL-Engine"
         private const val FILEPATH_MARKER = "DDLFILE:"
+        private const val META_MARKER = "DDLMETA:"
+
+        /** How many playlist items a [probe] reads at most (it is slower than a flat listing). */
+        const val PROBE_MAX_ITEMS = 50
+
+        /** Parses the before_dl meta line printed during a download. */
+        fun parseMetaLine(line: String): DownloadMeta? {
+            val t = line.trim()
+            if (!t.startsWith(META_MARKER)) return null
+            val parts = t.removePrefix(META_MARKER).split('\t')
+            fun clean(i: Int) = parts.getOrNull(i)?.trim()?.takeIf { it.isNotEmpty() && it != "NA" }
+            return DownloadMeta(clean(0), clean(1), clean(2)?.takeIf { it.startsWith("http") })
+        }
         private val SIDE_FILE_EXT = setOf(
             "part", "ytdl", "temp", "tmp", "jpg", "jpeg", "png", "webp",
             "vtt", "srt", "ass", "json", "description", "lrc"
@@ -477,6 +548,21 @@ class YtDlpEngine(
         }
     }
 }
+
+/** One item of a [YtDlpEngine.probe]: full metadata and, when it can't be downloaded, why. */
+data class ProbedItem(
+    val id: String,
+    val url: String,
+    val title: String?,
+    val uploader: String?,
+    val thumbnailUrl: String?,
+    val durationSec: Int,
+    /** Raw yt-dlp text ("This video is DRM protected") or "no_formats"; null when downloadable. */
+    val problem: String?
+)
+
+/** Title / artist / artwork printed by yt-dlp at the start of a download. */
+data class DownloadMeta(val title: String?, val uploader: String?, val thumbnailUrl: String?)
 
 fun JSONObject.optStringOrNull(key: String): String? {
     if (!has(key) || isNull(key)) return null

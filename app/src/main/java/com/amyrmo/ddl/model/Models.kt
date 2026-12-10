@@ -94,7 +94,14 @@ data class PlaylistEntry(
     val title: String,
     val durationSec: Int,
     val thumbnailUrl: String?,
-    val uploader: String?
+    val uploader: String?,
+    /** False while [title] is only a stand-in from the URL (1.3.2). */
+    val titleKnown: Boolean = true,
+    /**
+     * Set when a probe found this item can't be downloaded (raw yt-dlp text,
+     * e.g. "This video is DRM protected"); it is then not selectable.
+     */
+    val problem: String? = null
 )
 
 /** One file inside a torrent. [index] is libtorrent's file index. */
@@ -164,5 +171,11 @@ data class ActiveDownload(
     val doneBytes: Long = 0L,
     val torrentPhase: TorrentPhase? = null,
     /** Finished and published, still uploading (Settings → seed after download). */
-    val seeding: Boolean = false
+    val seeding: Boolean = false,
+    /**
+     * Items queued together from one playlist / album share this id (1.3.2),
+     * so a batch where every item failed for the same permanent reason is
+     * shown as one notice. In memory only.
+     */
+    val batchId: String? = null
 )

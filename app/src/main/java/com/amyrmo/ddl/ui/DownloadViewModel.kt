@@ -58,7 +58,9 @@ data class HomeUiState(
     /** A link found on the clipboard, offered once. */
     val clipboardLink: String? = null,
     /** Selected file indices of a torrent (1.3.0). */
-    val selectedFiles: Set<Int> = emptySet()
+    val selectedFiles: Set<Int> = emptySet(),
+    /** A playlist without titles is being probed for titles / DRM (1.3.2). */
+    val probingPlaylist: Boolean = false
 )
 
 data class SearchUiState(
@@ -254,8 +256,12 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                         selectedFormat = format,
                         audioOnly = format is FormatChoice.Audio,
                         selectedEntries = (result as? FetchResult.Playlist)?.entries?.map { it.url }?.toSet()
-                            ?: emptySet()
+                            ?: emptySet(),
+                        probingPlaylist = false
                     )
+                }
+                if (result is FetchResult.Playlist && result.entries.any { !it.titleKnown }) {
+                    probePlaylist(result)
                 }
             } catch (e: EngineException) {
                 if (e.message == "cancelled") return@launch
@@ -268,10 +274,60 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /**
+     * A flat listing without titles (every SoundCloud set) is probed once
+     * more, in full: real titles / artwork, and which items can never be
+     * downloaded (DRM, private, removed). Those are unticked and shown with
+     * a reason instead of being queued to fail. Runs inside the fetch job,
+     * so a new link or Clear stops it (and its yt-dlp process).
+     */
+    private suspend fun probePlaylist(playlist: FetchResult.Playlist) {
+        _uiState.update { it.copy(probingPlaylist = true) }
+        val probed = try {
+            engine.probe(playlist.url)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Offline / site error: keep the flat list; downloads still work
+            // and report their own errors.
+            _uiState.update { it.copy(probingPlaylist = false) }
+            return
+        }
+        val byId = probed.filter { it.id.isNotEmpty() }.associateBy { it.id }
+        val byUrl = probed.associateBy { it.url }
+        val urlMap = HashMap<String, String>()
+        val entries = playlist.entries.map { e ->
+            val p = byId[e.id] ?: byUrl[e.url] ?: return@map e
+            val newUrl = p.url.takeIf { it.startsWith("http") && !it.contains("api-v2.") } ?: e.url
+            urlMap[e.url] = newUrl
+            e.copy(
+                url = newUrl,
+                title = p.title?.takeIf { it.isNotBlank() } ?: e.title,
+                titleKnown = e.titleKnown || !p.title.isNullOrBlank(),
+                thumbnailUrl = e.thumbnailUrl ?: p.thumbnailUrl,
+                uploader = e.uploader ?: p.uploader,
+                durationSec = if (e.durationSec > 0) e.durationSec else p.durationSec,
+                problem = p.problem
+            )
+        }.distinctBy { it.url }
+        _uiState.update { state ->
+            val loaded = (state.fetchState as? FetchState.Loaded)?.result as? FetchResult.Playlist
+            if (loaded == null || loaded.url != playlist.url) return@update state.copy(probingPlaylist = false)
+            val blocked = entries.filter { it.problem != null }.map { it.url }.toSet()
+            state.copy(
+                fetchState = FetchState.Loaded(loaded.copy(entries = entries)),
+                selectedEntries = state.selectedEntries.map { urlMap[it] ?: it }.toSet() - blocked,
+                probingPlaylist = false
+            )
+        }
+    }
+
     fun clearFetchedInfo() {
         fetchJob?.cancel()
         retryTorrent = null
-        _uiState.update { it.copy(fetchState = FetchState.Idle, urlText = "", selectedEntries = emptySet(), selectedFiles = emptySet()) }
+        _uiState.update {
+            it.copy(fetchState = FetchState.Idle, urlText = "", selectedEntries = emptySet(), selectedFiles = emptySet(), probingPlaylist = false)
+        }
     }
 
     // ---- torrents (1.3.0) ------------------------------------------------
@@ -347,6 +403,9 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
 
     fun toggleEntry(url: String) {
         _uiState.update { s ->
+            val entry = ((s.fetchState as? FetchState.Loaded)?.result as? FetchResult.Playlist)
+                ?.entries?.firstOrNull { it.url == url }
+            if (entry?.problem != null) return@update s
             val sel = if (url in s.selectedEntries) s.selectedEntries - url else s.selectedEntries + url
             s.copy(selectedEntries = sel)
         }
@@ -355,7 +414,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
     fun setAllEntries(selected: Boolean) {
         _uiState.update { s ->
             val all = ((s.fetchState as? FetchState.Loaded)?.result as? FetchResult.Playlist)
-                ?.entries?.map { it.url }?.toSet() ?: emptySet()
+                ?.entries?.filter { it.problem == null }?.map { it.url }?.toSet() ?: emptySet()
             s.copy(selectedEntries = if (selected) all else emptySet())
         }
     }
@@ -367,8 +426,10 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         when (result) {
             is FetchResult.Single -> manager.enqueue(result.details, format)
             is FetchResult.Playlist -> {
-                val chosen = result.entries.filter { it.url in state.selectedEntries }
+                val chosen = result.entries.filter { it.url in state.selectedEntries && it.problem == null }
                 if (chosen.isEmpty()) return
+                // Stop a probe still running: the items are queued as they are.
+                fetchJob?.cancel()
                 manager.enqueueEntries(chosen, format)
             }
             is FetchResult.Torrent -> {
@@ -380,7 +441,9 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             }
         }
         DownloadService.start(getApplication())
-        _uiState.update { it.copy(fetchState = FetchState.Idle, urlText = "", selectedEntries = emptySet(), selectedFiles = emptySet()) }
+        _uiState.update {
+            it.copy(fetchState = FetchState.Idle, urlText = "", selectedEntries = emptySet(), selectedFiles = emptySet(), probingPlaylist = false)
+        }
     }
 
     /** The default audio choice: the format from Settings (MP3 if none) at the Settings bitrate. */
@@ -416,6 +479,8 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
     fun cancelDownload(id: String, keepFiles: Boolean = false) = manager.cancel(id, keepFiles)
     fun dismissDownload(id: String) = manager.dismiss(id)
     fun clearFinished() = manager.clearFinished()
+    fun clearFailed() = manager.clearFailed()
+    fun dismissDownloads(ids: List<String>) = manager.dismissAll(ids)
 
     // ---- search --------------------------------------------------------
 

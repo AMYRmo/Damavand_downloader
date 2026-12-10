@@ -150,6 +150,33 @@ Local signed builds: pass the keystore with Gradle properties (never commit it):
 
 ## Changelog
 
+### 1.3.2 — DRM and clearer errors
+- **DRM-protected items are recognised.** Some sites (e.g. many SoundCloud
+  albums) lock tracks with DRM. D_DL does not and will not try to get around
+  DRM; it now says so plainly: "This track is DRM-protected by the site and
+  can't be downloaded", with no pointless Retry button.
+- **Albums / sets without titles are checked first.** When a playlist's
+  listing has no titles (every SoundCloud set), D_DL reads the items in full
+  (up to 50) before you download: real titles and artwork appear, and
+  DRM-protected / private / removed items are unticked and marked, with a
+  summary such as "12 of 13 tracks are DRM-protected and were skipped".
+- **Failed rows show a title**, never a raw `api-v2…` URL: the real title and
+  artwork are looked up (also for failed rows saved by 1.3.1), or the link's
+  slug ("trigger-point") is shown meanwhile.
+- **One notice instead of many.** When several items of one playlist fail for
+  the same permanent reason, the Downloads list shows a single card ("13
+  tracks couldn't be downloaded: all are DRM-protected by the site") with
+  Show items / Remove, and one notification instead of 13.
+- **Clear errors in English and Persian** for DRM, private, removed,
+  unsupported links, geo-blocking, sign-in required, HTTP 403 / 429, DNS
+  ("check your internet, VPN or DNS") and timeouts / SSL handshakes. The raw
+  yt-dlp text is still there under **Details** (with Copy). Retry is offered
+  only where it can help.
+- **Clear failed** action in the Downloads list.
+- yt-dlp: the library (youtubedl-android 0.18.1, the newest) bundles yt-dlp
+  2025.11.12; Settings → Update yt-dlp installs the current release
+  (2026.12.06 at the time of writing). No change needed.
+
 ### 1.3.1 — bug fixes
 - A seeding torrent was saved as "running" again a few seconds after it
   finished; after an app restart it came back paused and was copied into the
@@ -246,6 +273,32 @@ yt-dlp می‌رسند، پس سایت‌های جدید به‌محض اینک�
 ناوبری: یک نوار پایین — دانلودها · جستجو · مرورگر · کتابخانه؛ تنظیمات پشت آیکون چرخ‌دنده.
 
 ### تغییرات
+
+#### ۱٫۳٫۲ — DRM و پیام‌های خطای روشن‌تر
+- **موارد قفل‌شده با DRM شناخته می‌شوند.** بعضی سایت‌ها (مثلاً بسیاری از
+  آلبوم‌های ساندکلاود) آهنگ‌ها را با DRM قفل می‌کنند. D_DL تلاشی برای دور زدن
+  DRM نمی‌کند و حالا این را روشن می‌گوید: «این آهنگ توسط سایت با DRM قفل شده و
+  قابل دانلود نیست» — بدون دکمهٔ بی‌فایدهٔ «تلاش دوباره».
+- **آلبوم‌ها و ست‌های بدون عنوان اول بررسی می‌شوند.** وقتی فهرست یک پلی‌لیست
+  عنوان ندارد (همهٔ ست‌های ساندکلاود)، D_DL پیش از دانلود موارد را کامل
+  می‌خواند (تا ۵۰ مورد): عنوان و کاور واقعی نمایش داده می‌شود و موارد قفل DRM،
+  خصوصی یا حذف‌شده علامت می‌خورند و از انتخاب خارج می‌شوند، با خلاصه‌ای مثل
+  «۱۲ از ۱۳ آهنگ با DRM قفل شده‌اند و کنار گذاشته شدند».
+- **ردیف‌های ناموفق عنوان دارند**، نه لینک خام `api-v2…`: عنوان و کاور واقعی
+  پیدا می‌شود (برای ردیف‌های ناموفقِ ذخیره‌شده در ۱٫۳٫۱ هم)، و تا آن موقع
+  نامک لینک (مثل «trigger-point») نمایش داده می‌شود.
+- **یک پیام به جای چندین پیام.** وقتی چند مورد از یک پلی‌لیست به یک دلیل دائمی
+  ناموفق می‌شوند، فهرست دانلودها یک کارت نشان می‌دهد («۱۳ آهنگ دانلود نشد: همه
+  توسط سایت با DRM قفل شده‌اند») با «نمایش موارد» و «حذف»، و فقط یک اعلان.
+- **پیام‌های خطای روشن به فارسی و انگلیسی** برای DRM، خصوصی، حذف‌شده، لینک
+  پشتیبانی‌نشده، محدودیت کشوری، نیاز به ورود، HTTP 403 / 429، DNS («اینترنت،
+  VPN یا DNS را بررسی کنید») و قطع اتصال / SSL. متن خام yt-dlp همچنان زیر
+  **جزئیات** (با دکمهٔ کپی) هست. «تلاش دوباره» فقط وقتی نشان داده می‌شود که
+  فایده دارد.
+- گزینهٔ **پاک کردن ناموفق‌ها** در فهرست دانلودها.
+- yt-dlp: کتابخانه (youtubedl-android 0.18.1، جدیدترین نسخه) yt-dlp
+  2025.11.12 را همراه دارد؛ تنظیمات ← به‌روزرسانی yt-dlp نسخهٔ فعلی (هنگام
+  نوشتن 2026.12.06) را نصب می‌کند. تغییری لازم نبود.
 
 #### ۱٫۳٫۱ — رفع اشکال
 - تورنتی که در حال سید بود چند ثانیه بعد از پایان دوباره «در حال اجرا»

@@ -40,7 +40,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -77,6 +77,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amyrmo.ddl.R
 import com.amyrmo.ddl.data.EngineState
+import com.amyrmo.ddl.data.ErrorClassifier
+import com.amyrmo.ddl.data.ErrorKind
+import com.amyrmo.ddl.util.TitleFallback
 import com.amyrmo.ddl.data.SettingsStore
 import com.amyrmo.ddl.model.ActiveDownload
 import com.amyrmo.ddl.model.DownloadStatus
@@ -138,18 +141,23 @@ fun HomeScreen(viewModel: DownloadViewModel, onOpenSettings: () -> Unit) {
         }
 
         if (playlist != null) {
+            val available = playlist.entries.count { it.problem == null }
             item(key = "pl-header") {
+                val allSelected = available > 0 && uiState.selectedEntries.size >= available
                 SectionHeader(
                     title = stringResource(R.string.playlist_items, playlist.entries.size),
-                    actionLabel = if (uiState.selectedEntries.size == playlist.entries.size) {
-                        stringResource(R.string.select_none)
-                    } else {
-                        stringResource(R.string.select_all)
+                    actionLabel = when {
+                        available == 0 -> null
+                        allSelected -> stringResource(R.string.select_none)
+                        else -> stringResource(R.string.select_all)
                     },
-                    onAction = {
-                        viewModel.setAllEntries(uiState.selectedEntries.size != playlist.entries.size)
-                    }
+                    onAction = { viewModel.setAllEntries(!allSelected) }
                 )
+            }
+            if (uiState.probingPlaylist || available < playlist.entries.size) {
+                item(key = "pl-summary") {
+                    PlaylistProbeSummary(playlist, uiState.probingPlaylist)
+                }
             }
             items(playlist.entries, key = { "pl-" + it.url }) { entry ->
                 PlaylistEntryRow(
@@ -188,10 +196,21 @@ fun HomeScreen(viewModel: DownloadViewModel, onOpenSettings: () -> Unit) {
                     } else {
                         null
                     },
-                    onAction = viewModel::clearFinished
+                    onAction = viewModel::clearFinished,
+                    secondaryLabel = if (active.any { it.status == DownloadStatus.FAILED }) {
+                        stringResource(R.string.clear_failed)
+                    } else {
+                        null
+                    },
+                    onSecondary = viewModel::clearFailed
                 )
             }
-            items(active, key = { it.id }) { item ->
+            items(queueRows(active), key = { it.key }) { row ->
+                if (row is QueueRow.Group) {
+                    FailedBatchCard(row, onRemove = { viewModel.dismissDownloads(row.items.map { it.id }) })
+                    return@items
+                }
+                val item = (row as QueueRow.Single).item
                 ActiveDownloadRow(
                     item = item,
                     onPause = { viewModel.pauseDownload(item.id) },
@@ -350,18 +369,14 @@ private fun GlassDownloadCard(uiState: HomeUiState, engineState: EngineState, vi
                     }
                 }
                 is FetchState.Error -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = errorText(state.message),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = DdlColors.AccentRed,
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        TextButton(onClick = viewModel::retryFetch) {
-                            Text(stringResource(R.string.retry), color = DdlColors.TextPrimary)
-                        }
-                    }
+                    // Friendly text (1.3.1 showed raw yt-dlp / socket errors),
+                    // the raw one under Details, Retry only when it can help.
+                    ErrorBlock(
+                        message = state.message,
+                        onRetry = viewModel::retryFetch,
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        maxLines = 4
+                    )
                 }
                 is FetchState.Loaded -> when (val r = state.result) {
                     is FetchResult.Single -> {
@@ -477,30 +492,6 @@ private fun DownloadButton(text: String, enabled: Boolean, onClick: () -> Unit) 
 }
 
 @Composable
-fun errorText(message: String): String {
-    return when {
-        message == "invalid_url" -> stringResource(R.string.error_invalid_url)
-        message == "fetch_failed" || message == "unknown_error" -> stringResource(R.string.error_fetch_failed)
-        message == "empty_playlist" -> stringResource(R.string.error_empty_playlist)
-        message == "no_output_file" -> stringResource(R.string.error_no_output)
-        message == "search_failed" -> stringResource(R.string.error_search_failed)
-        message == "torrent_bad_magnet" -> stringResource(R.string.error_torrent_bad_magnet)
-        message == "torrent_bad_file" -> stringResource(R.string.error_torrent_bad_file)
-        message == "torrent_no_metadata" -> stringResource(R.string.error_torrent_no_metadata)
-        message == "torrent_unsupported" -> stringResource(R.string.error_torrent_unsupported)
-        message == "torrent_wifi_only" -> stringResource(R.string.error_torrent_wifi_only)
-        message == "torrent_download_failed" -> stringResource(R.string.error_torrent_download_failed)
-        message == "torrent_failed" -> stringResource(R.string.error_torrent_failed)
-        message.contains("Sign in to confirm", true) || message.contains("login", true) ||
-            message.contains("cookies", true) -> stringResource(R.string.error_needs_login, message)
-        message.contains("Unable to download webpage", true) || message.contains("timed out", true) ||
-            message.contains("getaddrinfo", true) || message.contains("Network is unreachable", true) ->
-            stringResource(R.string.error_network, message)
-        else -> message
-    }
-}
-
-@Composable
 private fun VideoInfoBlock(details: VideoDetails) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (details.thumbnailUrl != null) {
@@ -540,7 +531,7 @@ private fun PlaylistInfoBlock(p: FetchResult.Playlist) {
         Thumb(
             url = p.entries.firstOrNull()?.thumbnailUrl,
             modifier = Modifier.size(64.dp),
-            placeholder = Icons.Default.PlaylistPlay
+            placeholder = Icons.AutoMirrored.Filled.PlaylistPlay
         )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -629,16 +620,18 @@ private val PLAYLIST_HEIGHTS = listOf(4320, 2160, 1440, 1080, 720, 480, 360, 240
 
 @Composable
 private fun PlaylistEntryRow(entry: PlaylistEntry, checked: Boolean, onToggle: () -> Unit) {
+    val blocked = entry.problem != null
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .ddlCard()
-            .clickable(onClick = onToggle)
+            .clickable(enabled = !blocked, onClick = onToggle)
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Checkbox(
-            checked = checked,
+            checked = checked && !blocked,
+            enabled = !blocked,
             onCheckedChange = { onToggle() },
             colors = CheckboxDefaults.colors(
                 checkedColor = DdlColors.AccentRed,
@@ -656,9 +649,23 @@ private fun PlaylistEntryRow(entry: PlaylistEntry, checked: Boolean, onToggle: (
         )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(entry.title, style = MaterialTheme.typography.titleSmall, color = DdlColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                entry.title,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (blocked) DdlColors.TextDisabled else DdlColors.TextPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
             entry.uploader?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = DdlColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            entry.problem?.let { p ->
+                val drm = ErrorClassifier.classify(p) == ErrorKind.DRM
+                Text(
+                    if (drm) stringResource(R.string.entry_drm) else stringResource(R.string.entry_unavailable),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DdlColors.AccentRed
+                )
             }
         }
     }
@@ -688,7 +695,13 @@ private fun ActiveDownloadRow(
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(item.title, style = MaterialTheme.typography.titleSmall, color = DdlColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    displayTitle(item.title, item.url),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = DdlColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Text(
                     statusLine(item),
                     style = MaterialTheme.typography.bodySmall,
@@ -710,8 +723,11 @@ private fun ActiveDownloadRow(
                 DownloadStatus.PAUSED -> IconButton(onClick = onResume, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.PlayArrow, stringResource(R.string.resume), tint = DdlColors.TextPrimary)
                 }
-                DownloadStatus.FAILED -> IconButton(onClick = onRetry, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.Refresh, stringResource(R.string.retry), tint = DdlColors.TextPrimary)
+                // No Retry for DRM / private / removed / unsupported: it can never work.
+                DownloadStatus.FAILED -> if (item.isTorrent || ErrorClassifier.isRetryable(item.error)) {
+                    IconButton(onClick = onRetry, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.Refresh, stringResource(R.string.retry), tint = DdlColors.TextPrimary)
+                    }
                 }
                 DownloadStatus.COMPLETED -> Icon(Icons.Default.Check, null, tint = DdlColors.AccentRed, modifier = Modifier.size(24.dp))
                 DownloadStatus.CANCELLED -> Unit
@@ -741,7 +757,7 @@ private fun ActiveDownloadRow(
             )
         }
         if (item.status == DownloadStatus.FAILED && item.error != null) {
-            Text(errorText(item.error), style = MaterialTheme.typography.bodySmall, color = DdlColors.AccentRed, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            ErrorBlock(message = item.error, onRetry = null)
         }
     }
 }
@@ -865,3 +881,137 @@ private fun statusLine(item: ActiveDownload): String {
         DownloadStatus.CANCELLED -> stringResource(R.string.status_cancelled)
     }
 }
+
+/** A row of the Downloads list: one download, or a batch's failures folded into one notice. */
+private sealed interface QueueRow {
+    val key: String
+
+    data class Single(val item: ActiveDownload) : QueueRow {
+        override val key: String get() = item.id
+    }
+
+    data class Group(val batchId: String, val kind: ErrorKind, val items: List<ActiveDownload>) : QueueRow {
+        override val key: String get() = "grp-$batchId-$kind"
+    }
+}
+
+/**
+ * Failed items of one playlist batch that all failed for the same permanent
+ * reason (DRM, private, removed, unsupported) become one notice, shown where
+ * the first of them was; 1.3.1 showed 13 identical DRM errors.
+ */
+private fun queueRows(active: List<ActiveDownload>): List<QueueRow> {
+    val groups = active
+        .filter { it.batchId != null && it.status == DownloadStatus.FAILED && !it.isTorrent }
+        .groupBy { it.batchId!! to ErrorClassifier.classify(it.error) }
+        .filter { (k, v) -> k.second.permanent && v.size >= 2 }
+    if (groups.isEmpty()) return active.map { QueueRow.Single(it) }
+    val grouped = groups.values.flatten().map { it.id }.toSet()
+    val emitted = HashSet<Pair<String, ErrorKind>>()
+    val rows = ArrayList<QueueRow>()
+    for (item in active) {
+        if (item.id !in grouped) {
+            rows += QueueRow.Single(item)
+            continue
+        }
+        val k = item.batchId!! to ErrorClassifier.classify(item.error)
+        if (emitted.add(k)) rows += QueueRow.Group(k.first, k.second, groups.getValue(k))
+    }
+    return rows
+}
+
+@Composable
+private fun FailedBatchCard(group: QueueRow.Group, onRemove: () -> Unit) {
+    var expanded by remember(group.key) { mutableStateOf(false) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .ddlCard()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Thumb(
+                url = group.items.firstNotNullOfOrNull { it.thumbnailUrl },
+                modifier = Modifier.size(56.dp),
+                placeholder = Icons.AutoMirrored.Filled.PlaylistPlay
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (group.kind == ErrorKind.DRM) {
+                        stringResource(R.string.batch_failed_drm, group.items.size)
+                    } else {
+                        stringResource(R.string.batch_failed_same, group.items.size)
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = DdlColors.TextPrimary
+                )
+                if (group.kind != ErrorKind.DRM) {
+                    group.kind.messageRes()?.let {
+                        Text(stringResource(it), style = MaterialTheme.typography.bodySmall, color = DdlColors.AccentRed)
+                    }
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { expanded = !expanded }) {
+                Text(
+                    stringResource(if (expanded) R.string.batch_hide_items else R.string.batch_show_items),
+                    color = DdlColors.TextSecondary
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onRemove) {
+                Text(stringResource(R.string.remove), color = DdlColors.AccentRed)
+            }
+        }
+        if (expanded) {
+            group.items.forEach { item ->
+                Text(
+                    "• " + displayTitle(item.title, item.url),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DdlColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            ErrorBlock(message = group.items.first().error.orEmpty(), onRetry = null)
+        }
+    }
+}
+
+/** "Checking tracks…" while a probe runs, then how many items were skipped and why. */
+@Composable
+private fun PlaylistProbeSummary(playlist: FetchResult.Playlist, probing: Boolean) {
+    val total = playlist.entries.size
+    val blocked = playlist.entries.filter { it.problem != null }
+    val allDrm = blocked.isNotEmpty() && blocked.all { ErrorClassifier.classify(it.problem) == ErrorKind.DRM }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .ddlCard()
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (probing) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(Modifier.size(16.dp), color = DdlColors.AccentRed, strokeWidth = 2.dp)
+                Text(stringResource(R.string.playlist_checking), style = MaterialTheme.typography.bodySmall, color = DdlColors.TextSecondary)
+            }
+        }
+        if (blocked.isNotEmpty()) {
+            val text = when {
+                blocked.size == total && allDrm -> stringResource(R.string.playlist_all_drm, total)
+                blocked.size == total -> stringResource(R.string.playlist_all_unavailable, total)
+                allDrm -> stringResource(R.string.playlist_skipped_drm, blocked.size, total)
+                else -> stringResource(R.string.playlist_skipped, blocked.size, total)
+            }
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = DdlColors.AccentRed)
+        }
+    }
+}
+
+/** Never show a raw URL as a title (flat SoundCloud entries had only an api-v2 link). */
+private fun displayTitle(title: String, url: String): String =
+    if (TitleFallback.isUrlLike(title)) TitleFallback.fromUrl(url) else title

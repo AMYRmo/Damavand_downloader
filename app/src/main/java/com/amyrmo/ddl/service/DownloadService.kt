@@ -353,14 +353,21 @@ class DownloadService : Service() {
         }
 
         /** "Download finished" / "Download failed" notification. */
-        fun notifyFinished(context: Context, id: String, title: String, success: Boolean) {
+        fun notifyFinished(
+            context: Context,
+            id: String,
+            title: String,
+            success: Boolean,
+            heading: String? = null
+        ) {
             if (!canNotify(context)) return
             val n = NotificationCompat.Builder(context, CHANNEL_DONE_ID)
                 .setSmallIcon(R.drawable.ic_download)
                 .setContentTitle(
-                    context.getString(if (success) R.string.notif_done_title else R.string.notif_failed_title)
+                    heading ?: context.getString(if (success) R.string.notif_done_title else R.string.notif_failed_title)
                 )
                 .setContentText(title)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(title))
                 .setContentIntent(openAppIntent(context))
                 .setAutoCancel(true)
                 .build()

@@ -26,10 +26,23 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import com.amyrmo.ddl.util.TitleFallback
 import kotlinx.coroutines.sync.withLock
 
-/** Emitted once per finished download (for the completion notification). */
-data class FinishedEvent(val id: String, val title: String, val success: Boolean)
+/**
+ * Emitted once per finished download (for the completion notification).
+ * A playlist batch whose items failed reports once, when the whole batch is
+ * done: [failedCount] > 1 and [kind] set when every failure had that cause.
+ */
+data class FinishedEvent(
+    val id: String,
+    val title: String,
+    val success: Boolean,
+    val failedCount: Int = 1,
+    val kind: ErrorKind? = null
+)
 
 /**
  * Application-scoped owner of every download: a queue with a concurrency
@@ -63,6 +76,12 @@ class DownloadManager(
 
     /** Ids the user stopped on purpose (pause / cancel): their errors are not failures. */
     private val stopRequested = ConcurrentHashMap.newKeySet<String>()
+
+    /** At most two title look-ups for failed rows at a time (each is a yt-dlp process). */
+    private val metaSlots = Semaphore(2)
+
+    /** Batches whose failures were already notified. */
+    private val reportedBatches = ConcurrentHashMap.newKeySet<String>()
 
     /** Serialises Room writes of the live state (see [persist]). */
     private val persistLock = Mutex()
@@ -118,6 +137,10 @@ class DownloadManager(
             restored.filter { it.id !in ids } + current
         }
         restored.forEach { persist(it) }
+        // Failed rows saved by 1.3.1 with a raw URL as their title.
+        restored.filter {
+            it.status == DownloadStatus.FAILED && TitleFallback.isPlaceholder(it.title, it.url)
+        }.forEach { backfillMeta(it) }
     }
 
     fun enqueue(details: VideoDetails, format: FormatChoice) {
@@ -130,10 +153,13 @@ class DownloadManager(
 
     fun enqueueEntries(entries: List<PlaylistEntry>, format: FormatChoice) {
         val now = System.currentTimeMillis()
+        // Items a probe already found undownloadable (DRM...) are never queued.
+        val ok = entries.filter { it.problem == null }
+        val batch = if (ok.size > 1) "batch-" + UUID.randomUUID() else null
         enqueueItems(
-            entries.mapIndexed { i, e ->
+            ok.mapIndexed { i, e ->
                 newItem(e.url, e.title, e.uploader, e.thumbnailUrl, e.durationSec, format)
-                    .copy(createdAt = now + i)
+                    .copy(createdAt = now + i, batchId = batch)
             }
         )
     }
@@ -191,10 +217,15 @@ class DownloadManager(
     fun resume(id: String) {
         val item = find(id) ?: return
         if (item.status != DownloadStatus.PAUSED && item.status != DownloadStatus.FAILED) return
+        // DRM / private / removed / unsupported: trying again can't help.
+        if (item.status == DownloadStatus.FAILED && !item.isTorrent &&
+            ErrorClassifier.classify(item.error).permanent
+        ) return
         if (item.isTorrent) {
             torrents?.resume(id)
             return
         }
+        item.batchId?.let { reportedBatches.remove(it) }
         updateItem(id) { it.copy(status = DownloadStatus.QUEUED, error = null) }
         scope.launch {
             find(id)?.let { persist(it) }
@@ -247,6 +278,14 @@ class DownloadManager(
     fun clearFinished() {
         _activeDownloads.update { list -> list.filterNot { it.status == DownloadStatus.COMPLETED } }
     }
+
+    /** "Clear failed" (1.3.2): removes every failed row and its partial files. */
+    fun clearFailed() {
+        _activeDownloads.value.filter { it.status == DownloadStatus.FAILED }.forEach { dismiss(it.id) }
+    }
+
+    /** Removes several finished / failed rows (the grouped batch notice). */
+    fun dismissAll(ids: Collection<String>) = ids.forEach { dismiss(it) }
 
     // ---- hooks for TorrentManager --------------------------------------
 
@@ -314,6 +353,10 @@ class DownloadManager(
         try {
             persist(find(id) ?: item)
             val produced = engine.download(item.url, item.format, workDir, processId) { line ->
+                YtDlpEngine.parseMetaLine(line)?.let { meta ->
+                    applyMeta(id, meta.title, meta.uploader, meta.thumbnailUrl)
+                    return@download
+                }
                 val u = ProgressParser.parse(line) ?: return@download
                 updateItem(id) { cur ->
                     if (cur.status != DownloadStatus.RUNNING) return@updateItem cur
@@ -380,7 +423,9 @@ class DownloadManager(
                 }
                 historyDao.insert(record)
             }
-            _finished.tryEmit(FinishedEvent(id, done.title, true))
+            _finished.tryEmit(FinishedEvent(id, find(id)?.title ?: done.title, true))
+            // The last item of a batch finishing may close a batch with failures.
+            if (done.batchId != null) reportFailure(id)
         } catch (e: Throwable) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             // A killed process surfaces as an exception: pause/cancel are not failures.
@@ -395,10 +440,76 @@ class DownloadManager(
                 it.copy(status = DownloadStatus.FAILED, error = message, speedText = null, postProcessing = false)
             }
             find(id)?.let { persist(it) }
-            _finished.tryEmit(FinishedEvent(id, item.title, false))
+            // A row queued from a flat playlist entry has no real title or
+            // artwork yet (1.3.1 showed the raw api-v2 URL): look them up.
+            find(id)?.takeIf { needsMeta(it) }?.let { backfillMeta(it) }
+            reportFailure(id)
         } finally {
             processIds.remove(id, processId)
         }
+    }
+
+    private fun needsMeta(item: ActiveDownload) =
+        !item.isTorrent && (TitleFallback.isPlaceholder(item.title, item.url) || item.thumbnailUrl == null)
+
+    /** Real title / artist / artwork for a row that only had a stand-in. */
+    private fun applyMeta(id: String, title: String?, uploader: String?, thumb: String?) {
+        var changed = false
+        updateItem(id) { cur ->
+            val placeholder = TitleFallback.isPlaceholder(cur.title, cur.url)
+            val next = cur.copy(
+                title = if (placeholder && !title.isNullOrBlank()) title else cur.title,
+                uploader = cur.uploader ?: uploader,
+                thumbnailUrl = cur.thumbnailUrl ?: thumb
+            )
+            changed = next != cur
+            next
+        }
+        if (changed) scope.launch { persistCurrent(id) }
+    }
+
+    private fun backfillMeta(item: ActiveDownload) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                metaSlots.withPermit {
+                    val info = engine.probe(item.url, maxItems = 1, single = true).firstOrNull()
+                        ?: return@withPermit
+                    applyMeta(item.id, info.title, info.uploader, info.thumbnailUrl)
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                // Offline etc.: the row keeps its stand-in title.
+                Log.d(TAG, "meta backfill failed: ${e.message}")
+            }
+        }
+    }
+
+    /**
+     * One failure notification per item, except for a playlist batch: its
+     * failures are reported once, when nothing in the batch is still queued
+     * or running (13 DRM tracks gave 13 notifications in 1.3.1).
+     */
+    private fun reportFailure(id: String) {
+        val item = find(id) ?: return
+        val batch = item.batchId
+        if (batch == null) {
+            _finished.tryEmit(FinishedEvent(id, item.title, false, kind = ErrorClassifier.classify(item.error)))
+            return
+        }
+        val members = _activeDownloads.value.filter { it.batchId == batch }
+        if (members.any { it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.RUNNING }) return
+        val failed = members.filter { it.status == DownloadStatus.FAILED }
+        if (failed.isEmpty() || !reportedBatches.add(batch)) return
+        val kinds = failed.map { ErrorClassifier.classify(it.error) }.toSet()
+        _finished.tryEmit(
+            FinishedEvent(
+                id = batch,
+                title = if (failed.size == 1) failed[0].title else failed.joinToString(", ") { it.title },
+                success = false,
+                failedCount = failed.size,
+                kind = kinds.singleOrNull()
+            )
+        )
     }
 
     private suspend fun persist(item: ActiveDownload) = persistCurrent(item.id)

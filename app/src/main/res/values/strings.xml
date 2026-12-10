@@ -51,8 +51,8 @@
     <string name="error_empty_playlist">This playlist or channel has no downloadable videos.</string>
     <string name="error_no_output">yt-dlp finished but no file was produced.</string>
     <string name="error_search_failed">Search failed. Check your connection and try again.</string>
-    <string name="error_needs_login">This site needs you to be signed in. Sign in in the Browser tab (or import cookies.txt in Settings), then try again.\n%1$s</string>
-    <string name="error_network">Network error. Check your connection or proxy, then try again.\n%1$s</string>
+    <string name="error_needs_login">This site needs you to be signed in. Sign in in the Browser tab (or import cookies.txt in Settings), then try again.</string>
+    <string name="error_network">Network error. Check your internet, VPN or proxy, then try again.</string>
     <string name="section_active">Downloads</string>
     <string name="clear_finished">Clear finished</string>
     <string name="queue_empty_title">No downloads yet</string>
@@ -198,4 +198,32 @@
     <string name="torrent_wifi_only_hint">Torrents wait while you are on mobile data or another metered network.</string>
     <string name="torrent_dht">DHT</string>
     <string name="torrent_dht_hint">Find peers without trackers (needed for most magnet links).</string>
+    <!-- 1.3.2: error classes, DRM handling -->
+    <string name="error_drm">This track is DRM-protected by the site and can\'t be downloaded.</string>
+    <string name="error_private">This item is private: only its owner (or accounts they allowed) can see it.</string>
+    <string name="error_removed">This item was removed or doesn\'t exist anymore.</string>
+    <string name="error_unsupported">This link isn\'t supported by yt-dlp.</string>
+    <string name="error_geo">Not available in your country or region. A VPN set to another country may help.</string>
+    <string name="error_rate_limited">The site is limiting requests (HTTP 429). Wait a few minutes, then try again.</string>
+    <string name="error_forbidden">The site refused the download (HTTP 403). Update yt-dlp in Settings, or try again later or with another VPN.</string>
+    <string name="error_dns">Can\'t find the site\'s address. Check your internet, VPN or DNS, then try again.</string>
+    <string name="error_timeout">The connection timed out. Check your internet or VPN, then try again.</string>
+    <string name="error_details">Details</string>
+    <string name="error_hide_details">Hide details</string>
+    <string name="copy">Copy</string>
+    <string name="copied">Copied</string>
+    <string name="clear_failed">Clear failed</string>
+    <string name="playlist_checking">Checking tracks…</string>
+    <string name="playlist_skipped_drm">%1$d of %2$d tracks are DRM-protected and were skipped.</string>
+    <string name="playlist_skipped">%1$d of %2$d items can\'t be downloaded and were skipped.</string>
+    <string name="playlist_all_drm">All %1$d tracks are DRM-protected by the site. Nothing here can be downloaded.</string>
+    <string name="playlist_all_unavailable">None of the %1$d items can be downloaded.</string>
+    <string name="entry_drm">DRM-protected</string>
+    <string name="entry_unavailable">Unavailable</string>
+    <string name="batch_failed_drm">%1$d tracks couldn\'t be downloaded: all are DRM-protected by the site.</string>
+    <string name="batch_failed_same">%1$d items couldn\'t be downloaded.</string>
+    <string name="batch_show_items">Show items</string>
+    <string name="batch_hide_items">Hide items</string>
+    <string name="remove">Remove</string>
+    <string name="notif_batch_failed_title">%1$d downloads failed</string>
 </resources>

@@ -111,7 +111,9 @@ fun SectionHeader(
     title: String,
     badge: String? = null,
     actionLabel: String? = null,
-    onAction: (() -> Unit)? = null
+    onAction: (() -> Unit)? = null,
+    secondaryLabel: String? = null,
+    onSecondary: (() -> Unit)? = null
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -131,6 +133,11 @@ fun SectionHeader(
                 contentAlignment = Alignment.Center
             ) {
                 Text(text = badge, style = MaterialTheme.typography.labelSmall, color = DdlColors.OnAccent)
+            }
+        }
+        if (secondaryLabel != null && onSecondary != null) {
+            TextButton(onClick = onSecondary) {
+                Text(text = secondaryLabel, color = DdlColors.TextSecondary)
             }
         }
         if (actionLabel != null && onAction != null) {
