@@ -8,6 +8,7 @@ import com.amyrmo.ddl.model.FetchResult
 import com.amyrmo.ddl.model.FormatChoice
 import com.amyrmo.ddl.model.PlaylistEntry
 import com.amyrmo.ddl.model.VideoDetails
+import com.amyrmo.ddl.util.FileNames
 import com.amyrmo.ddl.util.TitleFallback
 import com.yausername.aria2c.Aria2c
 import com.yausername.ffmpeg.FFmpeg
@@ -320,7 +321,9 @@ class YtDlpEngine(
         onLine: (String) -> Unit
     ): File = withContext(Dispatchers.IO) {
         awaitReady()
-        workDir.mkdirs()
+        // A download paused under 1.3.2 has "Title [id].ext.part" here:
+        // renamed to the new scheme so it resumes instead of restarting.
+        FileNames.prepareWorkDir(workDir)
         val request = buildDownloadRequest(url, format, workDir)
         val response = try {
             YoutubeDL.getInstance().execute(request, processId) { _, _, line ->
@@ -350,7 +353,13 @@ class YtDlpEngine(
         // line: the bar stayed at 0% for the whole download. --progress
         // brings the progress output back while keeping --print.
         req.addOption("--progress")
-        req.addOption("-o", File(workDir, "%(title).120B [%(id)s].%(ext)s").absolutePath)
+        // "Title.ext" (1.4.0; up to 1.3.2 "Title [id].ext"). The work dir is
+        // private to this download, so names can't clash here; a clash in
+        // the target folder is resolved when the file is published
+        // ("Title (2).ext"), see MediaPublisher / FileNames.
+        // Thumbnails and subtitles are embedded (never written beside the
+        // file) and follow this template too.
+        req.addOption("-o", File(workDir, FileNames.OUTPUT_TEMPLATE).absolutePath)
         // Print the final path after every post-processor (merge, extract
         // audio, embed) so we know exactly which file was produced.
         req.addOption("--print", "after_move:$FILEPATH_MARKER%(filepath)s")

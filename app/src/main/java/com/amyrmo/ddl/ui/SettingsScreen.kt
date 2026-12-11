@@ -91,11 +91,6 @@ fun SettingsScreen(
     val audioBitrate by s.audioBitrate.collectAsStateWithLifecycle()
     val preferH264 by s.preferH264.collectAsStateWithLifecycle()
     val version by viewModel.ytDlpVersion.collectAsStateWithLifecycle()
-    val tMaxDown by s.torrentMaxDown.collectAsStateWithLifecycle()
-    val tMaxUp by s.torrentMaxUp.collectAsStateWithLifecycle()
-    val tSeed by s.torrentSeed.collectAsStateWithLifecycle()
-    val tWifi by s.torrentWifiOnly.collectAsStateWithLifecycle()
-    val tDht by s.torrentDht.collectAsStateWithLifecycle()
 
     val scope = rememberCoroutineScope()
     var updateMessage by remember { mutableStateOf<String?>(null) }
@@ -204,14 +199,6 @@ fun SettingsScreen(
             SwitchRow(stringResource(R.string.embed_metadata), stringResource(R.string.embed_metadata_hint), embedMeta, s::setEmbedMetadata)
         }
 
-        SettingsSection(title = stringResource(R.string.settings_torrents)) {
-            SpeedChips(stringResource(R.string.torrent_max_down), tMaxDown, s::setTorrentMaxDown)
-            SpeedChips(stringResource(R.string.torrent_max_up), tMaxUp, s::setTorrentMaxUp)
-            SwitchRow(stringResource(R.string.torrent_seed), stringResource(R.string.torrent_seed_hint), tSeed, s::setTorrentSeed)
-            SwitchRow(stringResource(R.string.torrent_wifi_only), stringResource(R.string.torrent_wifi_only_hint), tWifi, s::setTorrentWifiOnly)
-            SwitchRow(stringResource(R.string.torrent_dht), stringResource(R.string.torrent_dht_hint), tDht, s::setTorrentDht)
-        }
-
         SettingsSection(title = stringResource(R.string.settings_network)) {
             SwitchRow(stringResource(R.string.aria2c), stringResource(R.string.aria2c_hint), aria2c, s::setUseAria2c)
             SettingTextField(
@@ -317,23 +304,6 @@ private fun updateResultText(result: String): String = when {
     result == "up_to_date" -> stringResource(R.string.update_up_to_date)
     result.startsWith("failed") -> stringResource(R.string.update_failed) + "\n" + result.removePrefix("failed: ")
     else -> result
-}
-
-@Composable
-private fun SpeedChips(title: String, selectedKb: Int, onSelect: (Int) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, style = MaterialTheme.typography.bodyMedium, color = DdlColors.TextPrimary)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (kb in SettingsStore.TORRENT_SPEEDS) {
-                val label = when {
-                    kb == 0 -> stringResource(R.string.speed_unlimited)
-                    kb >= 1024 -> ltr("${kb / 1024} MB/s")
-                    else -> ltr("$kb KB/s")
-                }
-                DdlChip(label, selectedKb == kb) { onSelect(kb) }
-            }
-        }
-    }
 }
 
 @Composable

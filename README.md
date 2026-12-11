@@ -8,27 +8,7 @@ Vimeo, or any other site yt-dlp supports — pick a quality, and download it.
 No site list is hardcoded: every URL goes straight to yt-dlp, so new sites
 work as soon as yt-dlp supports them.
 
-## Features (v1.3.0)
-
-**Torrents (new in 1.3.0)**
-- Paste a **magnet link** in the main box, copy one (clipboard detection), tap
-  one in any app or in the built-in browser, or open / share a **.torrent file**
-  (Open with D_DL, or "Open a .torrent file" on the Downloads tab)
-- Before anything downloads you see the torrent's name, total size and
-  **file list with checkboxes** — download only the files you want
-- Torrents run in the same queue and foreground service as every other
-  download: progress, ↓/↑ speed, peers/seeds, ETA, pause / resume, remove
-  (delete the files or keep the ones already finished), per-download
-  notification with Pause / Cancel
-- Resume data is saved, so unfinished torrents survive an app restart (they
-  come back paused, like the rest of the queue, and continue without starting over)
-- Finished files are saved to the same download folder (or the folder you
-  picked) and appear in the **Library**, ready to play in the built-in player;
-  non-media files open with another app
-- Settings → Torrents: max download / upload speed, **seed after download**
-  (off by default: a torrent stops as soon as it is done), **Wi‑Fi only**, DHT
-- Engine: **libtorrent4j 2.1.0-39** (libtorrent 2.1, `org.libtorrent4j` on Maven Central)
-
+## Features (v1.4.0)
 
 **Download**
 - Paste a link, share one from any app (D_DL appears in the share sheet), or
@@ -144,11 +124,28 @@ Local signed builds: pass the keystore with Gradle properties (never commit it):
 
 - Package: `com.amyrmo.ddl`
 - Kotlin + Jetpack Compose (Material 3), minSdk 26, targetSdk 36
-- Room (queue + library + torrents, with real v1→v2→v3 migrations), SharedPreferences
+- Room (queue + library, with real v1→v2→v3→v4 migrations), SharedPreferences
   (settings), Coil 3 + OkHttp (thumbnails), Media3 (player), Navigation Compose
 - License: Apache-2.0
 
 ## Changelog
+
+### 1.4.0 — torrents removed, cleaner file names
+- **File names no longer contain the video / track id.** "Title [2443535229].mp3"
+  is now just "Title.mp3". When a file with that name is already in the
+  download folder (Download/D_DL, a folder you picked, or an SD card), the new
+  one is saved as "Title (2).mp3", "Title (3).mp3"… — nothing is overwritten
+  and nothing is skipped. Files already on your phone keep their names. The
+  Library still finds every download (it never relied on the file name).
+- A download paused under 1.3.2 resumes where it stopped after the update
+  (its partial file is renamed to the new scheme).
+- **Torrent support is removed** (magnet links, .torrent files, the torrent
+  settings and libtorrent4j). The APK is much smaller. Updating from 1.3.x is
+  safe: your download history and Library are kept (files that came from a
+  torrent stay in the Library), unfinished torrents and their temporary data
+  are removed, and the old torrent settings are cleared. A magnet link pasted
+  into D_DL now shows a short "not supported" message.
+- Database v4 (migration 3→4 drops the torrents table; no destructive fallback).
 
 ### 1.3.2 — DRM and clearer errors
 - **DRM-protected items are recognised.** Some sites (e.g. many SoundCloud
@@ -203,13 +200,6 @@ Local signed builds: pass the keystore with Gradle properties (never commit it):
 
 ## Known limitations
 
-- Torrents download into the app's private storage and are copied into the
-  download folder when they finish (MediaStore / SAF need a copy), so a
-  finished torrent briefly needs its size twice in free space.
-- A torrent that is seeding is not resumed after an app restart (its files
-  are already in the Library). Android 15 limits background data transfers
-  to about 6 hours a day; D_DL then pauses the queue.
-
 - YouTube changes often: if a site stops working, use Settings → Update yt-dlp
   (try the nightly channel). Some YouTube formats need a JS runtime; the
   library bundles QuickJS for this.
@@ -228,17 +218,7 @@ Local signed builds: pass the keystore with Gradle properties (never commit it):
 yt-dlp می‌رسند، پس سایت‌های جدید به‌محض اینکه yt-dlp پشتیبانی‌شان کند کار
 می‌کنند.
 
-### امکانات (نسخه ۱٫۳٫۰)
-
-**تورنت (جدید در ۱٫۳٫۰)**
-- **لینک مگنت** را در کادر اصلی بچسبانید، کپی کنید (تشخیص کلیپ‌بورد)، در هر برنامه یا مرورگر داخلی رویش بزنید، یا **فایل ‎.torrent** را باز / به اشتراک بگذارید («باز کردن با D_DL» یا دکمه «باز کردن فایل ‎.torrent» در زبانه دانلودها)
-- پیش از شروع دانلود، نام، حجم کل و **فهرست فایل‌ها با چک‌باکس** نمایش داده می‌شود — فقط فایل‌های دلخواه را دانلود کنید
-- تورنت‌ها در همان صف و سرویس پیش‌زمینه دانلودهای دیگر اجرا می‌شوند: درصد، سرعت ↓/↑، همتا/سید، زمان باقی‌مانده، توقف / ادامه، حذف (پاک کردن فایل‌ها یا نگه‌داشتن فایل‌های کامل)، اعلان هر دانلود با دکمه توقف / لغو
-- اطلاعات ادامه (resume data) ذخیره می‌شود، پس تورنت‌های ناتمام پس از بستن برنامه باقی می‌مانند (مثل بقیه صف، متوقف برمی‌گردند و از همان‌جا ادامه می‌دهند)
-- فایل‌های کامل در همان پوشه دانلود (یا پوشه انتخابی شما) ذخیره می‌شوند و در **کتابخانه** با پخش‌کننده داخلی پخش می‌شوند؛ فایل‌های غیررسانه‌ای با برنامه دیگر باز می‌شوند
-- تنظیمات ← تورنت: حداکثر سرعت دانلود / آپلود، **سید بعد از دانلود** (پیش‌فرض خاموش: تورنت به محض تمام شدن متوقف می‌شود)، **فقط وای‌فای**، DHT
-- موتور: **libtorrent4j 2.1.0-39** (libtorrent 2.1)
-
+### امکانات (نسخه ۱٫۴٫۰)
 
 **دانلود**
 - چسباندن لینک، اشتراک‌گذاری از هر برنامه، یا پیشنهاد خودکار لینکِ کپی‌شده (قابل خاموش کردن)
@@ -273,6 +253,20 @@ yt-dlp می‌رسند، پس سایت‌های جدید به‌محض اینک�
 ناوبری: یک نوار پایین — دانلودها · جستجو · مرورگر · کتابخانه؛ تنظیمات پشت آیکون چرخ‌دنده.
 
 ### تغییرات
+
+#### ۱٫۴٫۰ — حذف تورنت، نام فایل تمیزتر
+- **شناسه ویدیو / آهنگ دیگر در نام فایل نیست.** به جای «Title [2443535229].mp3»
+  حالا فقط «Title.mp3». اگر فایلی با همین نام در پوشه دانلود باشد (Download/D_DL،
+  پوشه انتخابی شما یا کارت حافظه)، فایل جدید «Title (2).mp3»، «Title (3).mp3»…
+  ذخیره می‌شود — چیزی بازنویسی یا رد نمی‌شود. نام فایل‌های قبلی تغییر نمی‌کند و
+  کتابخانه همه دانلودها را مثل قبل پیدا می‌کند.
+- دانلودی که در ۱٫۳٫۲ متوقف شده بود، بعد از به‌روزرسانی از همان‌جا ادامه می‌دهد.
+- **پشتیبانی تورنت حذف شد** (لینک مگنت، فایل ‎.torrent، تنظیمات تورنت و
+  libtorrent4j) و حجم APK خیلی کمتر شد. به‌روزرسانی از ۱٫۳٫x امن است: تاریخچه و
+  کتابخانه حفظ می‌شود (فایل‌هایی که از تورنت آمده بودند هم می‌مانند)، تورنت‌های
+  ناتمام و داده موقتشان پاک می‌شود و تنظیمات قدیمی تورنت حذف می‌شود. چسباندن
+  لینک مگنت حالا یک پیام کوتاه «پشتیبانی نمی‌شود» نشان می‌دهد.
+- پایگاه داده نسخه ۴ (مهاجرت ۳←۴ جدول تورنت‌ها را حذف می‌کند؛ بدون پاک کردن داده‌ها).
 
 #### ۱٫۳٫۲ — DRM و پیام‌های خطای روشن‌تر
 - **موارد قفل‌شده با DRM شناخته می‌شوند.** بعضی سایت‌ها (مثلاً بسیاری از
@@ -325,9 +319,6 @@ yt-dlp می‌رسند، پس سایت‌های جدید به‌محض اینک�
   کتابخانه زنده است و جدیدترین yt-dlp را دارد.
 - توقف، پروسه yt-dlp را می‌کشد و فایل `.part` می‌ماند؛ ادامه، همان درخواست
   را دوباره اجرا می‌کند و yt-dlp از همان‌جا ادامه می‌دهد.
-- تورنت‌ها با **libtorrent4j** (libtorrent 2.1) در حافظه خصوصی برنامه دانلود
-  و پس از پایان در پوشه دانلود کپی می‌شوند؛ بنابراین تورنتِ تمام‌شده برای
-  لحظه‌ای دو برابر حجمش فضای خالی لازم دارد.
 
 ### رابط کاربری
 

@@ -60,13 +60,7 @@ private fun internalRes(message: String): Int? = when (message) {
     "empty_playlist" -> R.string.error_empty_playlist
     "no_output_file" -> R.string.error_no_output
     "search_failed" -> R.string.error_search_failed
-    "torrent_bad_magnet" -> R.string.error_torrent_bad_magnet
-    "torrent_bad_file" -> R.string.error_torrent_bad_file
-    "torrent_no_metadata" -> R.string.error_torrent_no_metadata
-    "torrent_unsupported" -> R.string.error_torrent_unsupported
-    "torrent_wifi_only" -> R.string.error_torrent_wifi_only
-    "torrent_download_failed" -> R.string.error_torrent_download_failed
-    "torrent_failed" -> R.string.error_torrent_failed
+    "magnet_unsupported" -> R.string.error_magnet_unsupported
     else -> null
 }
 

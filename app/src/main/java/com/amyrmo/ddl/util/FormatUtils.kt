@@ -37,7 +37,7 @@ fun formatFileSize(bytes: Long): String {
 /** Formats an ETA in seconds as M:SS or H:MM:SS. Negative means unknown. */
 fun formatEta(etaSeconds: Long): String {
     if (etaSeconds < 0) return ""
-    // A stalled torrent can report years: show "∞" rather than an Int overflow.
+    // A stalled download can report years: show "∞" rather than an Int overflow.
     if (etaSeconds >= 100L * 3600) return "∞"
     return formatDuration(etaSeconds.toInt())
 }
@@ -79,17 +79,6 @@ fun normalizeUrl(text: String): String {
 }
 
 private val urlInText = Regex("""https?://[^\s<>"'«»“”]+""")
-private val magnetInText = Regex("""magnet:\?[^\s<>"'«»“”]+""", RegexOption.IGNORE_CASE)
-
-/** True for a magnet link ("magnet:?xt=urn:btih:…"). */
-fun isMagnet(text: String?): Boolean = text?.trim()?.startsWith("magnet:?", ignoreCase = true) == true
-
-/** True for an http(s) link to a .torrent file. */
-fun isTorrentUrl(text: String?): Boolean {
-    val t = text?.trim() ?: return false
-    if (!t.startsWith("http://") && !t.startsWith("https://")) return false
-    return t.substringBefore('#').substringBefore('?').endsWith(".torrent", ignoreCase = true)
-}
 
 /**
  * Pulls the first link out of shared/copied text ("Watch this! https://..."),
@@ -98,8 +87,6 @@ fun isTorrentUrl(text: String?): Boolean {
  */
 fun extractUrl(text: String?): String? {
     if (text.isNullOrBlank()) return null
-    // Magnet links (1.3.0) are offered / opened like any other link.
-    magnetInText.find(text)?.let { return it.value.trimEnd('.', ',', ')', ']', '}', '!', ';', '،', '؛', '\'', '"') }
     val found = urlInText.find(text)?.value
         ?: text.trim().takeIf { looksLikeUrl(it) }
         ?: return null

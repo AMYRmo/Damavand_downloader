@@ -18,7 +18,7 @@ enum class ErrorKind(val retryable: Boolean) {
     DNS(true),
     NETWORK_TIMEOUT(true),
     NETWORK(true),
-    /** An app-internal key ("no_output_file", "torrent_failed", ...) or anything unknown. */
+    /** An app-internal key ("no_output_file", ...) or anything unknown. */
     OTHER(true);
 
     val permanent: Boolean get() = !retryable
@@ -37,7 +37,7 @@ object ErrorClassifier {
     )
     private val UNSUPPORTED = listOf(
         "unsupported url", "no suitable extractor", "is not a valid url", "not a valid url",
-        "invalid_url", "unsupported site"
+        "invalid_url", "unsupported site", "magnet_unsupported"
     )
     private val PRIVATE = listOf(
         "private video", "this video is private", "this track is private", "is a private",
@@ -84,8 +84,7 @@ object ErrorClassifier {
         "connectionerror", "unable to download webpage", "unable to download json",
         "unable to download api page", "errno 101]", "errno 104]", "errno 111]", "errno 113]",
         "no route to host", "software caused connection abort", "broken pipe", "proxyerror",
-        "unable to connect to proxy", "tunnel connection failed", "fetch_failed", "search_failed",
-        "torrent_download_failed"
+        "unable to connect to proxy", "tunnel connection failed", "fetch_failed", "search_failed"
     )
 
     fun classify(raw: String?): ErrorKind {

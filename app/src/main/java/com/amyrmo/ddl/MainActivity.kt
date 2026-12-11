@@ -111,13 +111,7 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         when (intent?.action) {
             Intent.ACTION_SEND -> {
-                // A shared .torrent file (1.3.0).
-                if (intent.type?.startsWith("text/") != true) {
-                    @Suppress("DEPRECATION")
-                    val stream = intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
-                    if (stream != null) viewModel.openTorrentFile(stream)
-                    return
-                }
+                if (intent.type?.startsWith("text/") != true) return
                 // EXTRA_TEXT may be a CharSequence and the type may carry a
                 // charset ("text/plain; charset=utf-8"); v1.0.0 handled neither.
                 val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
@@ -129,18 +123,9 @@ class MainActivity : ComponentActivity() {
                 // Deep link: ddl://download?url=<encoded link> (or any
                 // ddl:// / http(s) link that carries a URL).
                 val data = intent.data ?: return
-                when (data.scheme?.lowercase()) {
-                    // magnet: links from a browser or another app (1.3.0).
-                    "magnet" -> {
-                        viewModel.openUrl(data.toString())
-                        return
-                    }
-                    // A .torrent file opened from a file manager / downloads.
-                    "content", "file" -> {
-                        viewModel.openTorrentFile(data)
-                        return
-                    }
-                }
+                // 1.4.0 dropped torrents: a magnet: link or a file (content: /
+                // file:) from a stale shortcut or explicit intent is ignored.
+                if (data.scheme?.lowercase() in setOf("magnet", "content", "file")) return
                 val url = runCatching { data.getQueryParameter("url") }.getOrNull()
                     ?.let { extractUrl(it) }
                     ?: extractUrl(data.toString().removePrefix("ddl://"))

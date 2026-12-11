@@ -26,7 +26,7 @@
     <string name="tab_search">جستجو</string>
     <string name="tab_browser">مرورگر</string>
     <string name="tab_library">کتابخانه</string>
-    <string name="url_hint">لینک یا مگنت را بچسبانید یا برای جستجو در یوتیوب بنویسید…</string>
+    <string name="url_hint">لینک را بچسبانید یا برای جستجو در یوتیوب بنویسید…</string>
     <string name="fetch_info">دریافت اطلاعات ویدیو</string>
     <string name="fetch_short">دریافت</string>
     <string name="fetching">در حال دریافت اطلاعات ویدیو…</string>
@@ -133,7 +133,7 @@
     <string name="update_up_to_date">yt-dlp از قبل به‌روز است.</string>
     <string name="update_failed">به‌روزرسانی ناموفق بود. اینترنت را بررسی کنید و دوباره تلاش کنید.</string>
     <string name="about_engine">موتور</string>
-    <string name="about_engine_value">yt-dlp (youtubedl-android) با ffmpeg و aria2c — پشتیبانی از یوتیوب، اینستاگرام، تیک‌تاک، ایکس، فیسبوک، ساندکلاود، توییچ، ردیت، ویمئو، آپارات و همه سایت‌های دیگر yt-dlp. تورنت: libtorrent4j (libtorrent 2.1) — لینک مگنت و فایل ‎.torrent.</string>
+    <string name="about_engine_value">yt-dlp (youtubedl-android) با ffmpeg و aria2c — پشتیبانی از یوتیوب، اینستاگرام، تیک‌تاک، ایکس، فیسبوک، ساندکلاود، توییچ، ردیت، ویمئو، آپارات و همه سایت‌های دیگر yt-dlp.</string>
     <string name="about_note">D_DL فقط چیزی را دانلود می‌کند که خودتان بخواهید و آن را در پوشه Download ذخیره می‌کند. به حقوق سازندگان محتوایی که دانلود می‌کنید احترام بگذارید.</string>
     <string name="msg_queued">به دانلودها اضافه شد</string>
     <string name="msg_cookies_imported">cookies.txt وارد شد</string>
@@ -163,41 +163,6 @@
     <string name="download_as_audio">دانلود صدا</string>
     <string name="more_options">گزینه‌های بیشتر (کیفیت)…</string>
     <!-- 1.3.0: تورنت -->
-    <string name="torrent_open_file">باز کردن فایل ‎.torrent</string>
-    <string name="torrent_fetching">در حال گرفتن اطلاعات تورنت از همتاها… (تا ۹۰ ثانیه)</string>
-    <string name="torrent_files">فایل‌ها (%1$d)</string>
-    <string name="torrent_summary">%1$d فایل · %2$s</string>
-    <string name="torrent_selected">انتخاب‌شده: %1$d · %2$s</string>
-    <string name="torrent_download_selected">دانلود %1$d فایل</string>
-    <string name="torrent_peers">%1$d همتا (%2$d سید)</string>
-    <string name="torrent_seeding">در حال سید کردن</string>
-    <string name="torrent_saving">در حال ذخیره فایل‌ها در پوشه شما…</string>
-    <string name="torrent_waiting_wifi">در انتظار وای‌فای</string>
-    <string name="torrent_metadata">در حال گرفتن اطلاعات…</string>
-    <string name="torrent_checking">در حال بررسی فایل‌ها…</string>
-    <string name="torrent_stop_seeding">توقف سید</string>
-    <string name="torrent_remove_title">این تورنت حذف شود؟</string>
-    <string name="torrent_remove_body">%1$s\n\nفایل‌هایی که کامل دانلود شده‌اند نگه داشته شوند یا همه چیز پاک شود؟</string>
-    <string name="torrent_remove_delete">پاک کردن فایل‌ها</string>
-    <string name="torrent_remove_keep">نگه‌داشتن فایل‌های کامل</string>
-    <string name="msg_torrent_exists">این تورنت همین حالا در دانلودهای شماست.</string>
-    <string name="error_torrent_bad_magnet">این لینک مگنت معتبر نیست.</string>
-    <string name="error_torrent_bad_file">این فایل ‎.torrent معتبر نیست.</string>
-    <string name="error_torrent_no_metadata">اطلاعات تورنت دریافت نشد: هیچ همتایی پاسخ نداد. بعداً دوباره تلاش کنید یا از فایل ‎.torrent استفاده کنید.</string>
-    <string name="error_torrent_unsupported">تورنت روی این دستگاه پشتیبانی نمی‌شود (libtorrent برای پردازنده آن موجود نیست).</string>
-    <string name="error_torrent_wifi_only">تورنت‌ها روی «فقط وای‌فای» تنظیم شده‌اند. به وای‌فای وصل شوید یا این گزینه را در تنظیمات خاموش کنید.</string>
-    <string name="error_torrent_download_failed">فایل ‎.torrent دانلود نشد. اتصال را بررسی کنید و دوباره تلاش کنید.</string>
-    <string name="error_torrent_failed">تورنت با خطا متوقف شد.</string>
-    <string name="settings_torrents">تورنت</string>
-    <string name="torrent_max_down">حداکثر سرعت دانلود</string>
-    <string name="torrent_max_up">حداکثر سرعت آپلود</string>
-    <string name="speed_unlimited">نامحدود</string>
-    <string name="torrent_seed">سید بعد از دانلود</string>
-    <string name="torrent_seed_hint">تورنت کامل‌شده تا وقتی متوقفش نکنید به اشتراک گذاشته می‌شود. خاموش: به محض تمام شدن متوقف می‌شود.</string>
-    <string name="torrent_wifi_only">فقط وای‌فای</string>
-    <string name="torrent_wifi_only_hint">وقتی روی اینترنت همراه یا شبکه حجمی هستید، تورنت‌ها منتظر می‌مانند.</string>
-    <string name="torrent_dht">DHT</string>
-    <string name="torrent_dht_hint">پیدا کردن همتا بدون ترکر (برای بیشتر لینک‌های مگنت لازم است).</string>
     <!-- 1.3.2: error classes, DRM handling -->
     <string name="error_drm">این آهنگ توسط سایت با DRM قفل شده و قابل دانلود نیست.</string>
     <string name="error_private">این مورد خصوصی است: فقط صاحبش (یا حساب‌هایی که اجازه داده) می‌تواند آن را ببیند.</string>
@@ -226,4 +191,5 @@
     <string name="batch_hide_items">پنهان کردن موارد</string>
     <string name="remove">حذف</string>
     <string name="notif_batch_failed_title">%1$d دانلود ناموفق بود</string>
+    <string name="error_magnet_unsupported">لینک مگنت و فایل ‎.torrent دیگر پشتیبانی نمی‌شود. D_DL از سایت‌های ویدیو و موسیقی دانلود می‌کند.</string>
 </resources>

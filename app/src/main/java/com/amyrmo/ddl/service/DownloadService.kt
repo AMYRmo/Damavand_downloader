@@ -22,7 +22,6 @@ import com.amyrmo.ddl.MainActivity
 import com.amyrmo.ddl.R
 import com.amyrmo.ddl.model.ActiveDownload
 import com.amyrmo.ddl.model.DownloadStatus
-import com.amyrmo.ddl.model.TorrentPhase
 import com.amyrmo.ddl.util.LocaleHelper
 import com.amyrmo.ddl.util.formatEta
 import com.amyrmo.ddl.util.formatPercent
@@ -180,13 +179,13 @@ class DownloadService : Service() {
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         if (first != null) {
-            builder.addAction(0, getString(if (first.seeding) R.string.torrent_stop_seeding else R.string.pause), itemAction(ACTION_PAUSE, first.id))
+            builder.addAction(0, getString(R.string.pause), itemAction(ACTION_PAUSE, first.id))
             builder.addAction(0, getString(R.string.cancel), itemAction(ACTION_CANCEL, first.id))
         }
         if (active.size > 1) {
             builder.addAction(0, getString(R.string.pause_all), serviceAction(ACTION_PAUSE_ALL, 11))
         }
-        if (first == null || first.status != DownloadStatus.RUNNING || first.postProcessing || first.seeding) {
+        if (first == null || first.status != DownloadStatus.RUNNING || first.postProcessing) {
             builder.setProgress(0, 0, true)
         } else {
             builder.setProgress(100, (first.progress * 100).toInt(), false)
@@ -194,26 +193,8 @@ class DownloadService : Service() {
         return builder.build()
     }
 
-    private fun torrentText(item: ActiveDownload): String = when {
-        item.seeding -> getString(R.string.torrent_seeding) + " · ↑ " + (item.uploadSpeedText ?: "0 B/s") +
-            " · " + getString(R.string.torrent_peers, item.peers, item.seeds)
-        item.postProcessing || item.torrentPhase == TorrentPhase.FINISHING -> getString(R.string.torrent_saving)
-        item.torrentPhase == TorrentPhase.WAITING_WIFI -> getString(R.string.torrent_waiting_wifi)
-        item.torrentPhase == TorrentPhase.METADATA -> getString(R.string.torrent_metadata)
-        item.torrentPhase == TorrentPhase.CHECKING || item.torrentPhase == null -> getString(R.string.torrent_checking)
-        else -> buildString {
-            append(formatPercent(item.progress))
-            append(" · ↓ ").append(item.speedText ?: "0 B/s")
-            append(" · ↑ ").append(item.uploadSpeedText ?: "0 B/s")
-            append(" · ").append(getString(R.string.torrent_peers, item.peers, item.seeds))
-            item.etaSeconds.takeIf { it >= 0 }?.let { append(" · ").append(formatEta(it)) }
-        }
-    }
-
     private fun itemText(item: ActiveDownload): String =
-        if (item.isTorrent) {
-            torrentText(item)
-        } else if (item.postProcessing) {
+        if (item.postProcessing) {
             getString(R.string.status_processing)
         } else {
             buildString {
@@ -245,12 +226,12 @@ class DownloadService : Service() {
                     .setOnlyAlertOnce(true)
                     .setSilent(true)
                     .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-                    .addAction(0, getString(if (item.seeding) R.string.torrent_stop_seeding else R.string.pause), itemAction(ACTION_PAUSE, item.id))
+                    .addAction(0, getString(R.string.pause), itemAction(ACTION_PAUSE, item.id))
                     .addAction(0, getString(R.string.cancel), itemAction(ACTION_CANCEL, item.id))
-                when {
-                    item.seeding -> Unit
-                    item.postProcessing -> b.setProgress(0, 0, true)
-                    else -> b.setProgress(100, (item.progress * 100).toInt(), false)
+                if (item.postProcessing) {
+                    b.setProgress(0, 0, true)
+                } else {
+                    b.setProgress(100, (item.progress * 100).toInt(), false)
                 }
                 try {
                     NotificationManagerCompat.from(this).notify(nid, b.build())

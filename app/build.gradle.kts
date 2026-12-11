@@ -135,12 +135,7 @@ dependencies {
     // Optional aria2c external downloader (Settings -> aria2c).
     implementation("io.github.junkfood02.youtubedl-android:aria2c:0.18.1")
 
-    // Torrents (1.3.0): libtorrent4j = libtorrent 2.1 + Java
-    // bindings. The -android-* jars only carry the native libtorrent4j.so
-    // per ABI (arm64 for the arm64 APK, arm for the armeabi-v7a split).
-    implementation("org.libtorrent4j:libtorrent4j:2.1.0-39")
-    implementation("org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-39")
-    implementation("org.libtorrent4j:libtorrent4j-android-arm:2.1.0-39")
-
     testImplementation("junit:junit:4.13.2")
+    // Runs the Room migration SQL against a real SQLite in JVM unit tests.
+    testImplementation("org.xerial:sqlite-jdbc:3.46.1.3")
 }
