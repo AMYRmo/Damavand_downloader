@@ -139,4 +139,11 @@ class ErrorClassifierTest {
         assertFalse(problems.containsKey("111"))
         assertTrue(ErrorClassifier.itemProblems(null).isEmpty())
     }
+
+    @Test
+    fun magnetLinksAreAPermanentUnsupportedError() {
+        // 1.4.0 removed torrents: no Retry button for a pasted magnet link.
+        assertEquals(ErrorKind.UNSUPPORTED, ErrorClassifier.classify("magnet_unsupported"))
+        assertFalse(ErrorClassifier.isRetryable("magnet_unsupported"))
+    }
 }

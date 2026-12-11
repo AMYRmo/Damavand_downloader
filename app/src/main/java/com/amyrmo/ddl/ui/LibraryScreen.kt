@@ -110,7 +110,7 @@ fun LibraryScreen(viewModel: DownloadViewModel, onPlay: (String) -> Unit) {
             items(shown, key = { it.record.id }) { item ->
                 LibraryRow(
                     item = item,
-                    // Non-media files from a torrent open with another app.
+                    // Non-media files (kept from 1.3.x torrents) open with another app.
                     onPlay = { if (item.record.isMedia) onPlay(item.record.id) else viewModel.openWith(item.record) },
                     onShare = { viewModel.share(item.record) },
                     onOpenWith = { viewModel.openWith(item.record) },
@@ -194,7 +194,7 @@ private fun LibraryRow(
             Text(record.title, style = MaterialTheme.typography.titleSmall, color = DdlColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val meta = listOfNotNull(
                 ltr(if (record.formatKey == "best") stringResource(R.string.quality_best) else record.formatLabel),
-                record.uploader?.takeIf { record.formatKey == DownloadRecord.FORMAT_KEY_TORRENT && it != record.title },
+                record.uploader?.takeIf { record.formatKey == DownloadRecord.LEGACY_FORMAT_KEY_TORRENT && it != record.title },
                 formatFileSize(record.fileSizeBytes).takeIf { it.isNotEmpty() }?.let { ltr(it) },
                 formatDate(context, record.createdAt)
             ).joinToString(" · ")

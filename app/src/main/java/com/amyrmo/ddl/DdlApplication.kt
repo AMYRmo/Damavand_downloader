@@ -5,7 +5,6 @@ import androidx.room.Room
 import com.amyrmo.ddl.data.DdlDatabase
 import com.amyrmo.ddl.data.DownloadManager
 import com.amyrmo.ddl.data.SettingsStore
-import com.amyrmo.ddl.data.TorrentManager
 import com.amyrmo.ddl.data.YtDlpEngine
 import com.amyrmo.ddl.service.DownloadService
 import com.amyrmo.ddl.ui.messageRes
@@ -37,9 +36,6 @@ class DdlApplication : Application() {
     lateinit var database: DdlDatabase
         private set
 
-    lateinit var torrentManager: TorrentManager
-        private set
-
     override fun onCreate() {
         super.onCreate()
         settingsStore = SettingsStore(this)
@@ -47,13 +43,13 @@ class DdlApplication : Application() {
         // A real migration: v1.0.0's fallbackToDestructiveMigration would
         // have erased the history on this schema change.
         database = Room.databaseBuilder(this, DdlDatabase::class.java, "ddl.db")
-            .addMigrations(DdlDatabase.MIGRATION_1_2, DdlDatabase.MIGRATION_2_3)
+            .addMigrations(*DdlDatabase.ALL_MIGRATIONS)
             .build()
         downloadManager = DownloadManager(this, engine, database.historyDao(), settingsStore)
-        torrentManager = TorrentManager(this, database.torrentDao(), database.historyDao(), settingsStore, downloadManager)
-        downloadManager.torrents = torrentManager
         DownloadService.createChannels(this)
         appScope.launch { settingsStore.migrateFromDataStore() }
+        // 1.4.0 removed torrents: drop what a 1.3.x install left behind.
+        appScope.launch(Dispatchers.IO) { removeTorrentLeftovers() }
         appScope.launch { engine.init() }
         appScope.launch {
             downloadManager.finished.collect {
@@ -75,6 +71,20 @@ class DdlApplication : Application() {
                     DownloadService.notifyFinished(ctx, it.id, text, false, title)
                 }
             }
+        }
+    }
+
+    /**
+     * Torrent support (1.3.x) kept its .torrent / resume files and partial
+     * data in files/torrents and its settings in the prefs. Nothing reads
+     * them any more; delete them so they don't take space forever. The
+     * torrents table is dropped by the Room migration 3 -> 4.
+     */
+    private fun removeTorrentLeftovers() {
+        runCatching { settingsStore.removeLegacyTorrentPrefs() }
+        runCatching {
+            val dir = java.io.File(filesDir, "torrents")
+            if (dir.exists()) dir.deleteRecursively()
         }
     }
 }

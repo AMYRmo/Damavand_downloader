@@ -86,13 +86,6 @@ class DownloadManager(
     /** Serialises Room writes of the live state (see [persist]). */
     private val persistLock = Mutex()
 
-    /**
-     * Torrents (1.3.0) share this list, the queue UI and the foreground
-     * service; their work is done by [TorrentManager]. Set by the Application.
-     */
-    @Volatile
-    var torrents: TorrentManager? = null
-
     private val _activeDownloads = MutableStateFlow<List<ActiveDownload>>(emptyList())
     val activeDownloads: StateFlow<List<ActiveDownload>> = _activeDownloads.asStateFlow()
 
@@ -194,10 +187,6 @@ class DownloadManager(
     fun pause(id: String) {
         val item = find(id) ?: return
         if (item.status != DownloadStatus.RUNNING && item.status != DownloadStatus.QUEUED) return
-        if (item.isTorrent) {
-            torrents?.pause(id)
-            return
-        }
         // State first, then kill: the dying process must already see PAUSED.
         stopRequested += id
         updateItem(id) { it.copy(status = DownloadStatus.PAUSED, speedText = null, etaSeconds = -1) }
@@ -218,13 +207,9 @@ class DownloadManager(
         val item = find(id) ?: return
         if (item.status != DownloadStatus.PAUSED && item.status != DownloadStatus.FAILED) return
         // DRM / private / removed / unsupported: trying again can't help.
-        if (item.status == DownloadStatus.FAILED && !item.isTorrent &&
+        if (item.status == DownloadStatus.FAILED &&
             ErrorClassifier.classify(item.error).permanent
         ) return
-        if (item.isTorrent) {
-            torrents?.resume(id)
-            return
-        }
         item.batchId?.let { reportedBatches.remove(it) }
         updateItem(id) { it.copy(status = DownloadStatus.QUEUED, error = null) }
         scope.launch {
@@ -235,13 +220,8 @@ class DownloadManager(
 
     fun retry(id: String) = resume(id)
 
-    /** [keepFiles] only matters for torrents: publish the files finished so far. */
-    fun cancel(id: String, keepFiles: Boolean = false) {
-        val item = find(id) ?: return
-        if (item.isTorrent) {
-            torrents?.cancel(id, keepFiles)
-            return
-        }
+    fun cancel(id: String) {
+        find(id) ?: return
         stopRequested += id
         processIds[id]?.let { engine.cancel(it) }
         _activeDownloads.update { list -> list.filterNot { it.id == id } }
@@ -262,10 +242,6 @@ class DownloadManager(
     fun dismiss(id: String) {
         val item = find(id) ?: return
         if (item.status == DownloadStatus.RUNNING || item.status == DownloadStatus.QUEUED) return
-        if (item.isTorrent && item.status != DownloadStatus.COMPLETED) {
-            torrents?.cancel(id, keepFiles = false)
-            return
-        }
         _activeDownloads.update { list -> list.filterNot { it.id == id } }
         if (item.status != DownloadStatus.COMPLETED) {
             scope.launch {
@@ -287,37 +263,14 @@ class DownloadManager(
     /** Removes several finished / failed rows (the grouped batch notice). */
     fun dismissAll(ids: Collection<String>) = ids.forEach { dismiss(it) }
 
-    // ---- hooks for TorrentManager --------------------------------------
-
-    internal fun addExternal(items: List<ActiveDownload>) {
-        if (items.isEmpty()) return
-        _activeDownloads.update { current ->
-            val ids = current.map { it.id }.toSet()
-            current + items.filter { it.id !in ids }
-        }
-    }
-
-    internal fun updateExternal(id: String, transform: (ActiveDownload) -> ActiveDownload) = updateItem(id, transform)
-
-    internal fun removeExternal(id: String) {
-        _activeDownloads.update { list -> list.filterNot { it.id == id } }
-    }
-
-    internal fun findItem(id: String): ActiveDownload? = find(id)
-
-    internal fun emitFinished(event: FinishedEvent) {
-        _finished.tryEmit(event)
-    }
-
     /** Starts queued items while fewer than the limit are running. */
     private suspend fun pump() = lock.withLock {
         val limit = settings.maxConcurrent.value.coerceAtLeast(1)
         val list = _activeDownloads.value
-        // Torrents are scheduled by libtorrent, not by this limit.
-        var running = list.count { it.status == DownloadStatus.RUNNING && !it.isTorrent }
+        var running = list.count { it.status == DownloadStatus.RUNNING }
         for (item in list) {
             if (running >= limit) break
-            if (item.status != DownloadStatus.QUEUED || item.isTorrent) continue
+            if (item.status != DownloadStatus.QUEUED) continue
             if (jobs[item.id]?.isActive == true) continue
             running++
             updateItem(item.id) { it.copy(status = DownloadStatus.RUNNING, postProcessing = false) }
@@ -450,7 +403,7 @@ class DownloadManager(
     }
 
     private fun needsMeta(item: ActiveDownload) =
-        !item.isTorrent && (TitleFallback.isPlaceholder(item.title, item.url) || item.thumbnailUrl == null)
+        (TitleFallback.isPlaceholder(item.title, item.url) || item.thumbnailUrl == null)
 
     /** Real title / artist / artwork for a row that only had a stand-in. */
     private fun applyMeta(id: String, title: String?, uploader: String?, thumb: String?) {
@@ -516,12 +469,12 @@ class DownloadManager(
 
     /**
      * Writes the item's current state. The state is read inside the lock, so
-     * a stale snapshot can never overwrite a newer row; completed, removed
-     * and torrent items (own table) are skipped.
+     * a stale snapshot can never overwrite a newer row; completed and
+     * removed items are skipped.
      */
     private suspend fun persistCurrent(id: String) = persistLock.withLock {
         val item = find(id) ?: return@withLock
-        if (item.status == DownloadStatus.COMPLETED || item.isTorrent) return@withLock
+        if (item.status == DownloadStatus.COMPLETED) return@withLock
         try {
             historyDao.insert(item.toRecord(item.status))
         } catch (e: Exception) {

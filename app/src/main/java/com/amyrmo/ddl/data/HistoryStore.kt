@@ -43,54 +43,22 @@ data class DownloadRecord(
             formatKey.startsWith("audio_")
 
     /**
-     * Plays in the built-in player. yt-dlp output always does; a file from a
-     * torrent only when it is audio / video (others open with another app).
+     * Plays in the built-in player. yt-dlp output always does; a file kept
+     * from a 1.3.x torrent only when it is audio / video (others open with
+     * another app).
      */
     val isMedia: Boolean
         get() = mimeType?.let { it.startsWith("audio/") || it.startsWith("video/") }
-            ?: (formatKey != FORMAT_KEY_TORRENT)
+            ?: (formatKey != LEGACY_FORMAT_KEY_TORRENT)
 
     companion object {
-        const val FORMAT_KEY_TORRENT = "torrent"
+        /**
+         * formatKey of library rows published by the torrent support of
+         * 1.3.x. Torrents were removed in 1.4.0; these finished files stay
+         * in the library like any other download.
+         */
+        const val LEGACY_FORMAT_KEY_TORRENT = "torrent"
     }
-}
-
-/**
- * One torrent that is not finished yet (1.3.0). Its .torrent and libtorrent
- * resume data live in files/torrents/<id>.torrent / <id>.resume, the data in
- * files/torrents/data/<id>/. When it finishes, the selected files are
- * published like any other download and become [DownloadRecord] rows; this
- * row is then deleted.
- */
-@Entity(tableName = "torrents")
-data class TorrentRecord(
-    @PrimaryKey val id: String,
-    val infoHash: String,
-    val name: String,
-    val magnet: String?,
-    /** Selected libtorrent file indices, comma separated. */
-    val selectedFiles: String,
-    val totalBytes: Long,
-    /** RUNNING / PAUSED / FAILED, or SEEDING once published. */
-    val status: String,
-    val progress: Float,
-    val createdAt: Long,
-    val error: String?
-) {
-    val selected: Set<Int>
-        get() = selectedFiles.split(',').mapNotNull { it.trim().toIntOrNull() }.toSet()
-}
-
-@Dao
-interface TorrentDao {
-    @Query("SELECT * FROM torrents ORDER BY createdAt ASC")
-    suspend fun all(): List<TorrentRecord>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insert(record: TorrentRecord)
-
-    @Query("DELETE FROM torrents WHERE id = :id")
-    suspend fun deleteById(id: String)
 }
 
 @Dao
@@ -114,10 +82,9 @@ interface DownloadHistoryDao {
     suspend fun deleteAllCompleted()
 }
 
-@Database(entities = [DownloadRecord::class, TorrentRecord::class], version = 3, exportSchema = false)
+@Database(entities = [DownloadRecord::class], version = 4, exportSchema = false)
 abstract class DdlDatabase : RoomDatabase() {
     abstract fun historyDao(): DownloadHistoryDao
-    abstract fun torrentDao(): TorrentDao
 
     companion object {
         /**
@@ -157,7 +124,11 @@ abstract class DdlDatabase : RoomDatabase() {
             }
         }
 
-        /** v2 (1.1.0 / 1.2.0) -> v3 (1.3.0): adds the torrents table; downloads is untouched. */
+        /**
+         * v2 (1.1.0 / 1.2.0) -> v3 (1.3.x): added the torrents table;
+         * downloads untouched. Kept so a 1.1.0 / 1.2.0 install still has a
+         * path to v4 (the table is dropped again by [MIGRATION_3_4]).
+         */
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
@@ -169,5 +140,36 @@ abstract class DdlDatabase : RoomDatabase() {
                 )
             }
         }
+
+        /**
+         * v3 (1.3.x) -> v4 (1.4.0): torrent support removed. Drops the
+         * torrents table (unfinished torrents; their private data is deleted
+         * at startup by the Application). The downloads table keeps its
+         * schema and every row: finished files that came from a torrent stay
+         * in the library. Only a non-finished downloads row created by a
+         * torrent (none are written by 1.3.x, but be safe) is removed, so it
+         * can never be restored into the queue as a yt-dlp download.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MigrationSql.V3_TO_V4.forEach { db.execSQL(it) }
+            }
+        }
+
+        /** Every migration, in order (the Application and tests use this list). */
+        val ALL_MIGRATIONS: Array<Migration>
+            get() = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
     }
+}
+
+/**
+ * SQL of [DdlDatabase.MIGRATION_3_4], kept outside the Room class so JVM
+ * unit tests can run it on a real SQLite database.
+ */
+object MigrationSql {
+    val V3_TO_V4: List<String> = listOf(
+        "DROP TABLE IF EXISTS `torrents`",
+        "DELETE FROM downloads WHERE formatKey = '${DownloadRecord.LEGACY_FORMAT_KEY_TORRENT}' " +
+            "AND status <> 'COMPLETED'"
+    )
 }

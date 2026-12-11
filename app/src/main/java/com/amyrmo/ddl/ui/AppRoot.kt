@@ -78,7 +78,6 @@ fun AppRoot(
     val msgCookiesOk = stringResource(R.string.msg_cookies_imported)
     val msgCookiesBad = stringResource(R.string.msg_cookies_failed)
     val msgCookiesCleared = stringResource(R.string.msg_cookies_cleared)
-    val msgTorrentExists = stringResource(R.string.msg_torrent_exists)
     LaunchedEffect(Unit) {
         viewModel.messages.collect { m ->
             val text = when (m) {
@@ -86,7 +85,6 @@ fun AppRoot(
                 "cookies_imported" -> msgCookiesOk
                 "cookies_failed" -> msgCookiesBad
                 "cookies_cleared" -> msgCookiesCleared
-                "torrent_exists" -> msgTorrentExists
                 else -> m
             }
             Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
@@ -111,11 +109,7 @@ fun AppRoot(
                     when (tab) {
                         Tab.HOME -> HomeScreen(viewModel, onOpenSettings = { navController.navigate("settings") })
                         Tab.SEARCH -> SearchScreen(viewModel)
-                        Tab.BROWSER -> BrowserScreen(
-                            webView,
-                            onDownload = viewModel::downloadFromBrowser,
-                            onTorrentFile = viewModel::openTorrentUrl
-                        )
+                        Tab.BROWSER -> BrowserScreen(webView, onDownload = viewModel::downloadFromBrowser)
                         Tab.LIBRARY -> LibraryScreen(viewModel, onPlay = { id -> navController.navigate("player/$id") })
                     }
                 }
