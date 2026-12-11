@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <external-path name="downloads" path="Download/D_DL/" />
+    <!-- v1.0.0 files and Android 8-9 saves: Download/<folder>/... -->
     <external-path name="download_root" path="Download/" />
+    <!-- Fallback when the storage permission was denied on Android 8-9. -->
+    <external-files-path name="app_downloads" path="Download/" />
 </paths>
